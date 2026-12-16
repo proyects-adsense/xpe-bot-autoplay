@@ -1,19 +1,15 @@
-name: Build XPE Bot projects
+name: Build and release XPE Bot projects
 
 on:
   push:
     branches:
       - main
-    paths:
-      - "projects/**"
-      - ".github/workflows/build-projects.yml"
+    tags:
+      - "v*"
 
   pull_request:
     branches:
       - main
-    paths:
-      - "projects/**"
-      - ".github/workflows/build-projects.yml"
 
   workflow_dispatch:
 
@@ -112,7 +108,7 @@ jobs:
 
           Copy-Item `
             -LiteralPath "projects/loader/README.md" `
-            -Destination (Join-Path $out "README.md")
+            -Destination (Join-Path $out "README-loader.md")
 
           $info = (Get-Item -LiteralPath $destination).VersionInfo
 
@@ -147,11 +143,8 @@ jobs:
 
           "$hash  xpe_loader.exe" |
             Set-Content `
-              -LiteralPath (Join-Path $out "SHA256SUMS.txt") `
+              -LiteralPath (Join-Path $out "SHA256-xpe_loader.txt") `
               -Encoding ascii
-
-          Get-ChildItem -LiteralPath $out |
-            Select-Object Name, Length
 
       - name: Upload loader artifact
         uses: actions/upload-artifact@v4
@@ -249,7 +242,7 @@ jobs:
 
           Copy-Item `
             -LiteralPath "projects/internal_dll/README.md" `
-            -Destination (Join-Path $out "README.md")
+            -Destination (Join-Path $out "README-internal_dll.md")
 
           $info = (Get-Item -LiteralPath $destination).VersionInfo
 
@@ -284,11 +277,8 @@ jobs:
 
           "$hash  xpe_internal.dll" |
             Set-Content `
-              -LiteralPath (Join-Path $out "SHA256SUMS.txt") `
+              -LiteralPath (Join-Path $out "SHA256-xpe_internal.txt") `
               -Encoding ascii
-
-          Get-ChildItem -LiteralPath $out |
-            Select-Object Name, Length
 
       - name: Upload internal DLL artifact
         uses: actions/upload-artifact@v4
@@ -297,3 +287,37 @@ jobs:
           path: artifacts/internal_dll
           if-no-files-found: error
           retention-days: 14
+
+  release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs:
+      - loader
+      - internal_dll
+    runs-on: windows-2022
+
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: xpe-*-windows-x64
+          path: release-assets
+          merge-multiple: true
+
+      - name: Show release files
+        shell: pwsh
+        run: |
+          Get-ChildItem -Path release-assets -Recurse |
+            Select-Object FullName, Length
+
+      - name: Publish direct release files
+        uses: softprops/action-gh-release@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          tag_name: ${{ github.ref_name }}
+          name: XPE Bot ${{ github.ref_name }}
+          generate_release_notes: true
+          files: release-assets/*
