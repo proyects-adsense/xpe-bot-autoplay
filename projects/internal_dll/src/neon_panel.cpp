@@ -1,4 +1,6 @@
 #include "xpe_internal/neon_panel.h"
+#include "xpe_internal/schema_cache.h"
+#include "xpe_internal/schema_resolver.h"
 
 #include <algorithm>
 #include <cstdio>
