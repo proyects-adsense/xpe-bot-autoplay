@@ -49,8 +49,6 @@ void Runtime::Start(HMODULE module) {
     espEnabled_.store(true);
     diagnostics_.Start();
 
-    // Auto-refresh del schema una vez al arrancar. No bloquea — corre en
-    // el worker del resolver.
     schema::Resolver::Instance().RequestRefresh();
 
     try {
@@ -67,6 +65,7 @@ void Runtime::RequestStop(bool unloadModule) {
     panel_.DisableAutomation();
     botEnabled_.store(false);
     stopRequested_.store(true);
+    inputEmitter_.ResetDirection(inputGuard_);
     inputGuard_.ReleaseAll();
     stopCv_.notify_all();
 }
@@ -84,11 +83,10 @@ void Runtime::WaitForStop() {
 }
 
 void Runtime::JoinWorkers() {
-    // Apagar resolver antes que reader/panel para que el worker no toque
-    // cache compartido mientras hacemos teardown.
     schema::Resolver::Instance().Shutdown();
     if (readerThread_.joinable()) readerThread_.join();
     if (panelThread_.joinable()) panelThread_.join();
+    inputEmitter_.ResetDirection(inputGuard_);
     inputGuard_.ReleaseAll();
     diagnostics_.Stop();
     started_.store(false);
@@ -108,7 +106,18 @@ bool Runtime::ShouldSelfUnload() const noexcept {
 
 void Runtime::SetBotEnabled(bool enabled) noexcept {
     botEnabled_.store(enabled);
-    if (!enabled) inputGuard_.ReleaseAll();
+    if (!enabled) {
+        inputEmitter_.ResetDirection(inputGuard_);
+        inputGuard_.ReleaseAll();
+    }
+}
+
+void Runtime::SetKeyBindings(const KeyBindings& bindings) noexcept {
+    keyBindings_ = bindings;
+}
+
+KeyBindings Runtime::GetKeyBindings() const noexcept {
+    return keyBindings_;
 }
 
 void Runtime::Publish(const RuntimeSnapshot& snapshot,
@@ -134,8 +143,7 @@ void Runtime::ReaderLoop() {
         DecisionState decision = decisionEngine_.Evaluate(
             snapshot, config.autoPlayEnabled, config);
 
-        // Fail-closed extendido: si el schema está stale, si hay drift de
-        // offsets en runtime, o si StaticRootRva se detectó stale → no input.
+        // Fail-closed extendido
         const bool schemaOk = !snapshot.schema.stale;
         const bool noDrift = !snapshot.offsetsDriftDetected &&
                              !snapshot.staticRootLikelyStale;
@@ -146,7 +154,16 @@ void Runtime::ReaderLoop() {
             snapshot.gameFocused && decision.maySendInput &&
             schemaOk && noDrift;
         inputGuard_.SetAuthorized(authorized);
-        if (!authorized) {
+
+        // ---- INPUT EMISSION ----
+        if (authorized) {
+            // Emitir la acción autorizada. InputEmitter valida internamente
+            // report.inputReady + actores + categoría.
+            inputEmitter_.Emit(gameWindow_, inputGuard_,
+                               decision.lastCombat, snapshot, keyBindings_);
+        } else {
+            // Sin autorización: liberar dirección sostenida + teclas held
+            inputEmitter_.ResetDirection(inputGuard_);
             inputGuard_.ReleaseAll();
         }
 
@@ -154,6 +171,7 @@ void Runtime::ReaderLoop() {
         diagnostics_.Write(snapshot, decision);
         Sleep(16);
     }
+    inputEmitter_.ResetDirection(inputGuard_);
     inputGuard_.ReleaseAll();
 }
 
@@ -178,16 +196,17 @@ void Runtime::PanelLoop() {
                 diagnostics_.Write(snapshot, decision, true);
                 break;
             case PanelAction::RefreshSchema:
-                // Dispara resolución del schema en el worker del resolver.
                 schema::Resolver::Instance().RequestRefresh();
                 break;
             case PanelAction::Panic:
                 SetBotEnabled(false);
+                inputEmitter_.ResetDirection(inputGuard_);
                 inputGuard_.ReleaseAll();
                 if (panel_.Visible()) panel_.Toggle();
                 break;
             case PanelAction::RequestUnload:
                 SetBotEnabled(false);
+                inputEmitter_.ResetDirection(inputGuard_);
                 inputGuard_.ReleaseAll();
                 RequestStop(true);
                 break;
@@ -205,6 +224,7 @@ void Runtime::PanelLoop() {
     }
 
     panel_.Destroy();
+    inputEmitter_.ResetDirection(inputGuard_);
     inputGuard_.ReleaseAll();
 }
 
