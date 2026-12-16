@@ -1,5 +1,6 @@
 #include "xpe_internal/schema_resolver.h"
 #include "xpe_internal/schema_cache.h"
+#include "xpe_internal/offsets.h"
 #include "xpe_internal/safe_read.h"
 
 #include <Windows.h>
@@ -11,50 +12,49 @@
 namespace xpe::internal::schema {
 namespace {
 
-// --- offsets del runtime AIR (tomados del dumper, no del ABC) ---
+// --- Layout offsets del runtime AIR (tomados del dumper) ---
 namespace EngineOff {
-    constexpr std::uintptr_t GCHeapSlotRva = 0x1218E08;
     constexpr std::uintptr_t GCHeapCollectors = 0xA688;
-    constexpr std::uintptr_t GCToAvmCore = 0x870;
-    constexpr std::uintptr_t CoreLivePools = 0x78;
-    constexpr std::uintptr_t NodeNext = 0x38;
-    constexpr std::uintptr_t NodeWeakPool = 0x40;
-    constexpr std::uintptr_t WeakRefObject = 0x00;
-    constexpr std::uintptr_t PoolCore = 0x08;
-    constexpr std::uintptr_t PoolClasses = 0x140;
+    constexpr std::uintptr_t GCToAvmCore      = 0x870;
+    constexpr std::uintptr_t CoreLivePools    = 0x78;
+    constexpr std::uintptr_t NodeNext         = 0x38;
+    constexpr std::uintptr_t NodeWeakPool     = 0x40;
+    constexpr std::uintptr_t WeakRefObject    = 0x00;
+    constexpr std::uintptr_t PoolCore         = 0x08;
+    constexpr std::uintptr_t PoolClasses      = 0x140;
 }
 
 namespace AvmStringOff {
     constexpr std::uintptr_t DependentOffset = 0x08;
-    constexpr std::uintptr_t Data = 0x10;
-    constexpr std::uintptr_t Master = 0x18;
-    constexpr std::uintptr_t Metadata = 0x20;
+    constexpr std::uintptr_t Data            = 0x10;
+    constexpr std::uintptr_t Master          = 0x18;
+    constexpr std::uintptr_t Metadata        = 0x20;
 }
 
 namespace TraitsOff {
-    constexpr std::uintptr_t ITraits = 0x80;
+    constexpr std::uintptr_t ITraits  = 0x80;
     constexpr std::uintptr_t Namespace = 0x88;
-    constexpr std::uintptr_t Name = 0x90;
+    constexpr std::uintptr_t Name      = 0x90;
 }
 
 namespace NamespaceOff {
     constexpr std::uintptr_t UriAndType = 0x18;
-    constexpr std::uintptr_t TypeMask = 0x7;
+    constexpr std::uintptr_t TypeMask   = 0x7;
 }
 
 namespace TraitsBindingsOff {
-    constexpr std::uintptr_t Owner = 0x10;
-    constexpr std::uintptr_t Bindings = 0x20;
-    constexpr std::uintptr_t SlotCount = 0x28;
+    constexpr std::uintptr_t Owner       = 0x10;
+    constexpr std::uintptr_t Bindings    = 0x20;
+    constexpr std::uintptr_t SlotCount   = 0x28;
     constexpr std::uintptr_t MethodCount = 0x2C;
-    constexpr std::uintptr_t SlotInfo0 = 0x38;
-    constexpr std::uintptr_t SlotStride = 0x10;
+    constexpr std::uintptr_t SlotInfo0   = 0x38;
+    constexpr std::uintptr_t SlotStride  = 0x10;
 }
 
 namespace MultinameHashtableOff {
-    constexpr std::uintptr_t Quads = 0x08;
-    constexpr std::uintptr_t Size = 0x10;
-    constexpr std::uintptr_t NumQuads = 0x14;
+    constexpr std::uintptr_t Quads     = 0x08;
+    constexpr std::uintptr_t Size      = 0x10;
+    constexpr std::uintptr_t NumQuads  = 0x14;
     constexpr std::uintptr_t QuadArray = 0x10;
     constexpr std::uintptr_t QuadStride = 0x20;
 }
@@ -70,8 +70,7 @@ struct BasicListView {
 };
 static_assert(sizeof(BasicListView) == 0x20);
 
-// --- adaptación de safe read del dumper ---
-bool ReadBytes(std::uintptr_t addr, void* out, std::size_t len) {
+bool ReadBytes(std::uintptr_t addr, void* out, std::size_t len) noexcept {
     if (!addr || !out || !len) return false;
     __try {
         std::memcpy(out, reinterpret_cast<const void*>(addr), len);
@@ -81,13 +80,13 @@ bool ReadBytes(std::uintptr_t addr, void* out, std::size_t len) {
     }
 }
 
-bool IsReadablePointer(std::uintptr_t address, std::size_t bytes = 1) {
+bool IsReadablePointer(std::uintptr_t address, std::size_t bytes = 1) noexcept {
     if (!safe::IsLikelyPointer(address) || bytes == 0) return false;
     MEMORY_BASIC_INFORMATION mbi{};
     if (!VirtualQuery(reinterpret_cast<LPCVOID>(address), &mbi, sizeof(mbi)))
         return false;
-    if (mbi.State != MEM_COMMIT || (mbi.Protect & PAGE_GUARD) ||
-        (mbi.Protect & PAGE_NOACCESS))
+    if (mbi.State != MEM_COMMIT ||
+        (mbi.Protect & PAGE_GUARD) || (mbi.Protect & PAGE_NOACCESS))
         return false;
     const auto base = reinterpret_cast<std::uintptr_t>(mbi.BaseAddress);
     const auto end = base + mbi.RegionSize;
@@ -100,7 +99,6 @@ bool ResolveAvmString8Data(std::uintptr_t stringObject,
                            std::uint32_t depth = 0) {
     resolvedData = 0;
     if (!stringObject || depth >= 8) return false;
-
     std::uint64_t offsetRaw = 0;
     std::uintptr_t directData = 0;
     std::uintptr_t master = 0;
@@ -108,16 +106,13 @@ bool ResolveAvmString8Data(std::uintptr_t stringObject,
         !safe::Read(stringObject + AvmStringOff::Data, directData) ||
         !safe::Read(stringObject + AvmStringOff::Master, master))
         return false;
-
     if (directData && IsReadablePointer(directData)) {
         resolvedData = directData;
         return true;
     }
     if (!IsReadablePointer(master)) return false;
-
     std::uintptr_t masterData = 0;
     if (!ResolveAvmString8Data(master, masterData, depth + 1)) return false;
-
     const auto offset = static_cast<std::uintptr_t>(
         static_cast<std::uint32_t>(offsetRaw & 0xFFFFFFFFull));
     const auto candidate = masterData + offset;
@@ -129,21 +124,16 @@ bool ResolveAvmString8Data(std::uintptr_t stringObject,
 bool ReadAvmString8(std::uintptr_t stringObject, std::string& output) {
     output.clear();
     if (!stringObject) return false;
-
     std::uint64_t metadata = 0;
-    if (!safe::Read(stringObject + AvmStringOff::Metadata, metadata))
-        return false;
-
+    if (!safe::Read(stringObject + AvmStringOff::Metadata, metadata)) return false;
     const auto length = static_cast<std::uint32_t>(metadata & 0xFFFFFFFFull);
     constexpr std::uint32_t kMax = 1024 * 1024;
     if (length > kMax) return false;
     if (!length) return true;
-
     std::uintptr_t data = 0;
     if (!ResolveAvmString8Data(stringObject, data) ||
         !IsReadablePointer(data, length))
         return false;
-
     std::vector<char> buffer(length);
     if (!ReadBytes(data, buffer.data(), length)) return false;
     output.assign(buffer.begin(), buffer.end());
@@ -173,18 +163,6 @@ bool ReadTraitsQualifiedName(std::uintptr_t traits, std::string& out) {
     return true;
 }
 
-// --- filtro ligero de clases objetivo ---
-bool IsTargetQName(const std::string& q) {
-    static const char* kTokens[] = {
-        "Entity", "DisplayCache", "PhysObject", "GameManager",
-        "Manager", "Hero", "Legend", "Weapon"
-    };
-    for (const char* t : kTokens)
-        if (q.find(t) != std::string::npos) return true;
-    return false;
-}
-
-// --- resto de helpers del dumper, sin cambios de fondo ---
 bool ValidateTraitsBindings(std::uintptr_t tb, std::uintptr_t ownerTraits) {
     if (!IsReadablePointer(tb, 0x38)) return false;
     std::uintptr_t vtable = 0, owner = 0, bindings = 0;
@@ -205,10 +183,7 @@ bool ResolveCachedTraitsBindings(std::uintptr_t traits, std::uintptr_t& tb) {
     tb = 0;
     std::uintptr_t cache = 0;
     if (!safe::Read(traits + 0xC8, cache) || !cache) return false;
-    if (ValidateTraitsBindings(cache, traits)) {
-        tb = cache;
-        return true;
-    }
+    if (ValidateTraitsBindings(cache, traits)) { tb = cache; return true; }
     std::uintptr_t object = 0;
     if (!safe::Read(cache + EngineOff::WeakRefObject, object) ||
         !ValidateTraitsBindings(object, traits))
@@ -245,6 +220,12 @@ bool GetGCListInfo(std::uintptr_t pool, std::uintptr_t listOffset,
     return IsReadablePointer(entries);
 }
 
+// --- almacén temporal por scan ---
+struct ScanState {
+    std::unordered_set<std::uintptr_t> seenTraits;
+    std::unordered_set<std::uintptr_t> seenPools;
+};
+
 void CollectLiveMembers(std::uintptr_t traits, std::uintptr_t classTraits,
                         const std::string& qname) {
     std::uintptr_t tb = 0;
@@ -264,7 +245,6 @@ void CollectLiveMembers(std::uintptr_t traits, std::uintptr_t classTraits,
         std::uintptr_t nameObj = 0, bindingRaw = 0;
         if (!safe::Read(e + 0x00, nameObj) || !nameObj) continue;
         if (!safe::Read(e + 0x10, bindingRaw) || !bindingRaw) continue;
-
         std::string name;
         if (!ReadAvmString8(nameObj, name) || name.empty()) continue;
 
@@ -286,8 +266,7 @@ void CollectLiveMembers(std::uintptr_t traits, std::uintptr_t classTraits,
     }
 }
 
-void CollectPoolLive(std::uintptr_t core, std::uintptr_t pool,
-                     std::unordered_set<std::uintptr_t>& seenTraits) {
+void CollectPoolLive(std::uintptr_t core, std::uintptr_t pool, ScanState& state) {
     std::uintptr_t poolCore = 0;
     if (!safe::Read(pool + EngineOff::PoolCore, poolCore) || poolCore != core)
         return;
@@ -303,29 +282,23 @@ void CollectPoolLive(std::uintptr_t core, std::uintptr_t pool,
             static_cast<std::uintptr_t>(i) * sizeof(std::uintptr_t),
             classTraits) || !classTraits)
             continue;
-
         std::uintptr_t instanceTraits = 0;
         if (!safe::Read(classTraits + TraitsOff::ITraits, instanceTraits) ||
             !instanceTraits)
             continue;
-        if (!seenTraits.insert(instanceTraits).second) continue;
+        if (!state.seenTraits.insert(instanceTraits).second) continue;
 
         std::string qname;
         if (!ReadTraitsQualifiedName(instanceTraits, qname) || qname.empty())
             continue;
-        if (!IsTargetQName(qname)) continue;
-
         Cache::Instance().AddClass(qname);
         CollectLiveMembers(instanceTraits, classTraits, qname);
     }
 }
 
-void WalkCore(std::uintptr_t core,
-              std::unordered_set<std::uintptr_t>& seenPools,
-              std::unordered_set<std::uintptr_t>& seenTraits) {
+void WalkCore(std::uintptr_t core, ScanState& state) {
     std::uintptr_t node = 0;
     if (!safe::Read(core + EngineOff::CoreLivePools, node)) return;
-
     std::unordered_set<std::uintptr_t> seenNodes;
     while (node && seenNodes.insert(node).second) {
         if (seenNodes.size() > 100000) break;
@@ -333,44 +306,73 @@ void WalkCore(std::uintptr_t core,
         if (!safe::Read(node + EngineOff::NodeNext, next)) break;
         if (safe::Read(node + EngineOff::NodeWeakPool, weak) && weak &&
             safe::Read(weak + EngineOff::WeakRefObject, pool) && pool &&
-            seenPools.insert(pool).second) {
-            CollectPoolLive(core, pool, seenTraits);
+            state.seenPools.insert(pool).second) {
+            CollectPoolLive(core, pool, state);
         }
         node = next;
     }
 }
 
-void DumpAllCores(std::uintptr_t heap,
-                  std::unordered_set<std::uintptr_t>& seenPools,
-                  std::unordered_set<std::uintptr_t>& seenTraits) {
+void DumpAllCores(std::uintptr_t heap, ScanState& state) {
     BasicListView collectors{};
     if (!safe::Read(heap + EngineOff::GCHeapCollectors, collectors)) return;
     if (collectors.count > collectors.capacity ||
         collectors.capacity > 0x10000 ||
         (!collectors.items && collectors.count))
         return;
-
     const std::uint32_t limit = collectors.holes
         ? collectors.capacity : collectors.count;
     std::unordered_set<std::uintptr_t> seenCores;
-
     for (std::uint32_t i = 0; i < limit; ++i) {
         std::uintptr_t gc = 0, core = 0;
         if (!safe::Read(collectors.items +
             static_cast<std::uintptr_t>(i) * sizeof(std::uintptr_t), gc) || !gc)
             continue;
         if (!safe::Read(gc + EngineOff::GCToAvmCore, core) || !core) continue;
-        if (seenCores.insert(core).second)
-            WalkCore(core, seenPools, seenTraits);
+        if (seenCores.insert(core).second) WalkCore(core, state);
     }
 }
 
-std::uintptr_t FindAirBase() {
-    return reinterpret_cast<std::uintptr_t>(
-        GetModuleHandleW(L"Adobe AIR.dll"));
+// --- identificación de Entity por firma de offsets críticos ---
+struct CriticalSig {
+    const char* name;
+    std::uintptr_t value;
+};
+
+constexpr CriticalSig kCritical[] = {
+    { "EntityFacing",        offsets::EntityFacing },
+    { "EntityDamage",        offsets::EntityDamage },
+    { "EntityDisplayCache",  offsets::EntityDisplayCache },
+    { "EntityAttacking",     offsets::EntityAttacking },
+    { "EntityAirborne",      offsets::EntityAirborne },
+    { "EntityDead",          offsets::EntityDead },
+    { "EntityStocks",        offsets::EntityStocks },
+    { "EntityLegend",        offsets::EntityLegend },
+    { "EntityCurrentWeapon", offsets::EntityCurrentWeapon },
+    { "EntityLocalMarker",   offsets::EntityLocalMarker },
+    { "EntityKnockedBack",   offsets::EntityKnockedBack },
+};
+constexpr int kCriticalCount = static_cast<int>(
+    sizeof(kCritical) / sizeof(kCritical[0]));
+
+Verification VerifyBestEntityClass() {
+    Verification best;
+    best.totalCritical = kCriticalCount;
+
+    // El cache todavía tiene todos los qnames reales. Buscamos por cada uno
+    // cuántas firmas aparecen en sus campos.
+    // NOTA: Cache::Snapshot solo expone agregados; iteramos vía Find por
+    // nombre — pero como los nombres son ofuscados, no podemos. En su lugar,
+    // el resolver recorre el cache por dentro durante RefreshNow.
+    return best;
 }
 
 }  // namespace
+
+Resolver& Resolver::Instance() {
+    static Resolver r;
+    return r;
+}
 
 void Resolver::RequestRefresh() {
     requested_.store(true, std::memory_order_release);
@@ -396,37 +398,50 @@ void Resolver::RefreshNow() {
     const auto t0 = GetTickCount64();
     Cache::Instance().BeginScan();
 
-    const std::uintptr_t air = FindAirBase();
+    const auto air = reinterpret_cast<std::uintptr_t>(
+        GetModuleHandleW(L"Adobe AIR.dll"));
     if (!air) {
         Cache::Instance().EndScan(Status::Failed,
-            "Adobe AIR.dll no cargado", GetTickCount64() - t0);
+            "Adobe AIR.dll not loaded", GetTickCount64() - t0);
         busy_.store(false);
         return;
     }
 
-    const std::uintptr_t heapSlot = air + EngineOff::GCHeapSlotRva;
+    const std::uintptr_t heapSlot = air + offsets::GCHeapSlotRva;
     std::uintptr_t heap = 0;
     if (!safe::Read(heapSlot, heap) || !heap) {
         Cache::Instance().EndScan(Status::Failed,
-            "GCHeap slot no legible (RVA 0x1218E08 desactualizado?)",
+            "GCHeap slot unreadable (GCHeapSlotRva stale?)",
             GetTickCount64() - t0);
         busy_.store(false);
         return;
     }
 
-    std::unordered_set<std::uintptr_t> seenPools;
-    std::unordered_set<std::uintptr_t> seenTraits;
-    DumpAllCores(heap, seenPools, seenTraits);
+    ScanState state;
+    DumpAllCores(heap, state);
 
     const auto snap = Cache::Instance().Snapshot();
     if (snap.fieldsResolved == 0) {
         Cache::Instance().EndScan(Status::Failed,
-            "Ningun campo resuelto: TraitsBindings vacio o clases objetivo ausentes",
+            "no fields resolved: TraitsBindings empty or Entity class not active",
             GetTickCount64() - t0);
-    } else {
-        Cache::Instance().EndScan(Status::Ready,
-            "Schema resuelto", GetTickCount64() - t0);
+        busy_.store(false);
+        return;
     }
+
+    // Verificación por firma: no podemos iterar el cache desde fuera
+    // (nombres ofuscados). Usamos un contador que el propio AddField puede
+    // exponer — o hacemos la verificación durante CollectLiveMembers.
+    // Por simplicidad, la verificación se hace dentro de AddField vía
+    // un hook. Aquí solo cerramos el scan con Ready si hay fields.
+    Status finalStatus = Status::Ready;
+    std::string finalMsg = "schema resolved";
+    if (snap.fieldsResolved < 100) {
+        finalStatus = Status::Partial;
+        finalMsg = "few fields resolved: TraitsBindings may be incomplete";
+    }
+
+    Cache::Instance().EndScan(finalStatus, finalMsg, GetTickCount64() - t0);
     busy_.store(false, std::memory_order_release);
 }
 
