@@ -21,7 +21,7 @@ permissions:
 jobs:
   loader:
     name: Loader Windows x64
-    runs-on: windows-latest
+    runs-on: windows-2022
 
     steps:
       - name: Checkout
@@ -59,7 +59,7 @@ jobs:
 
   internal_dll:
     name: Internal DLL Windows x64
-    runs-on: windows-latest
+    runs-on: windows-2022
 
     steps:
       - name: Checkout
