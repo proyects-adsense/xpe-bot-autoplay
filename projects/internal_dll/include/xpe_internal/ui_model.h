@@ -1,6 +1,7 @@
 #pragma once
 
 #include "actor.h"
+#include "combat_types.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -31,9 +32,6 @@ enum class DecisionContext {
     Punish,
 };
 
-// Configuration is UI-owned and read by the runtime through a synchronized
-// snapshot. Values that require a missing runtime field stay visual/diagnostic;
-// they do not authorize an input path by themselves.
 struct UiConfig {
     bool autoPlayEnabled = false;
     bool espEnabled = true;
@@ -83,6 +81,9 @@ struct DecisionState {
     std::string counterReason = "counter data not confirmed";
     std::string offstageReason = "stage geometry not confirmed";
     bool maySendInput = false;
+
+    // NUEVO: CombatReport completo para InputEmitter
+    CombatReport lastCombat{};
 };
 
 const char* PlaystyleName(Playstyle style) noexcept;
