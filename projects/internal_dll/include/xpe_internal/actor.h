@@ -76,11 +76,11 @@ struct EntityListSnapshot {
     std::string status = "not-run";
 };
 
-// --- Estado del schema (para la UI Settings/Offsets) ---
+// Schema status for the UI Settings/Offsets panel
 struct SchemaStatus {
-    bool resolved = false;          // cache tiene fields
-    bool verified = false;          // ≥80% firmas críticas presentes
-    bool stale = false;             // <80% firmas presentes
+    bool resolved = false;
+    bool verified = false;
+    bool stale = false;
     int matchedCritical = 0;
     int totalCritical = 0;
     std::uint64_t lastRefreshMs = 0;
@@ -105,10 +105,10 @@ struct RuntimeSnapshot {
     bool stageGeometryValid = false;
     std::string stageStatus = "stage-geometry-not-confirmed";
 
-    // --- NUEVO: schema + drift ---
+    // Schema + drift detection
     SchemaStatus schema{};
-    bool offsetsDriftDetected = false;     // test-read fallando sistemáticamente
-    bool staticRootLikelyStale = false;    // StaticRootRva/Chain probablemente stale
+    bool offsetsDriftDetected = false;
+    bool staticRootLikelyStale = false;
     int consecutiveReadFails = 0;
     int consecutiveChainFails = 0;
 
