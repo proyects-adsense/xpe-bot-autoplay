@@ -1,0 +1,96 @@
+name: Build XPE Bot projects
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'projects/loader/**'
+      - 'projects/internal_dll/**'
+      - '.github/workflows/build-projects.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'projects/loader/**'
+      - 'projects/internal_dll/**'
+      - '.github/workflows/build-projects.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  loader:
+    name: Loader Windows x64
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure loader
+        shell: pwsh
+        run: |
+          cmake -S projects/loader `
+            -B build-loader `
+            -G "Visual Studio 17 2022" `
+            -A x64
+
+      - name: Build loader
+        shell: pwsh
+        run: cmake --build build-loader --config Release --parallel
+
+      - name: Collect loader
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path artifacts\loader | Out-Null
+          $file = Get-ChildItem build-loader -Recurse -Filter xpe_loader.exe |
+            Select-Object -First 1
+          if (-not $file) {
+            throw "xpe_loader.exe was not produced"
+          }
+          Copy-Item $file.FullName artifacts\loader\xpe_loader.exe
+
+      - name: Upload loader artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: xpe-loader-windows-x64
+          path: artifacts/loader/xpe_loader.exe
+          if-no-files-found: error
+
+  internal_dll:
+    name: Internal DLL Windows x64
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure internal DLL
+        shell: pwsh
+        run: |
+          cmake -S projects/internal_dll `
+            -B build-internal-dll `
+            -G "Visual Studio 17 2022" `
+            -A x64
+
+      - name: Build internal DLL
+        shell: pwsh
+        run: cmake --build build-internal-dll --config Release --parallel
+
+      - name: Collect internal DLL
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path artifacts\internal_dll | Out-Null
+          $file = Get-ChildItem build-internal-dll -Recurse -Filter xpe_internal.dll |
+            Select-Object -First 1
+          if (-not $file) {
+            throw "xpe_internal.dll was not produced"
+          }
+          Copy-Item $file.FullName artifacts\internal_dll\xpe_internal.dll
+
+      - name: Upload internal DLL artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: xpe-internal-dll-windows-x64
+          path: artifacts/internal_dll/xpe_internal.dll
+          if-no-files-found: error
