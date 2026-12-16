@@ -17,8 +17,6 @@ struct Actor {
     Vec2 position{};
     std::uint8_t attacking = 0;
     bool attackingKnown = false;
-    // The direct Entity path intentionally keeps this zero until PowerID is
-    // read from the separately confirmed PhysObject source.
     int attackId = 0;
     bool attackIdKnown = false;
     int attackFrame = 0;
@@ -78,6 +76,20 @@ struct EntityListSnapshot {
     std::string status = "not-run";
 };
 
+// --- Estado del schema (para la UI Settings/Offsets) ---
+struct SchemaStatus {
+    bool resolved = false;          // cache tiene fields
+    bool verified = false;          // ≥80% firmas críticas presentes
+    bool stale = false;             // <80% firmas presentes
+    int matchedCritical = 0;
+    int totalCritical = 0;
+    std::uint64_t lastRefreshMs = 0;
+    std::uint64_t durationMs = 0;
+    std::vector<std::string> missingSignatures;
+    std::string message;
+    std::string statusLabel = "not-run";
+};
+
 struct RuntimeSnapshot {
     EntityListSnapshot entityList{};
     std::vector<Actor> actors;
@@ -88,14 +100,18 @@ struct RuntimeSnapshot {
     bool runtimeConfirmed = false;
     bool gameFocused = false;
     bool processSafe = false;
-    // No camera transform has been validated yet. ESP remains diagnostic-only
-    // until a runtime camera sample is proven; no heuristic boxes are drawn.
     bool cameraValid = false;
     std::string cameraStatus = "camera-runtime-not-confirmed";
-    // Stage bounds/ledge geometry are a separate runtime contract. They are
-    // false until a future internal probe validates them.
     bool stageGeometryValid = false;
     std::string stageStatus = "stage-geometry-not-confirmed";
+
+    // --- NUEVO: schema + drift ---
+    SchemaStatus schema{};
+    bool offsetsDriftDetected = false;     // test-read fallando sistemáticamente
+    bool staticRootLikelyStale = false;    // StaticRootRva/Chain probablemente stale
+    int consecutiveReadFails = 0;
+    int consecutiveChainFails = 0;
+
     std::uint64_t sequence = 0;
     std::uint64_t timestampMs = 0;
 };
