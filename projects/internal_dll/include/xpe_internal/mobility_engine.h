@@ -6,8 +6,8 @@ namespace xpe::internal {
 
 class MobilityEngine final {
 public:
-    MobilityAssessment Evaluate(const RuntimeSnapshot& snapshot,
-                                const UiConfig& config) const;
+    MobilityReport Evaluate(const RuntimeSnapshot& snapshot,
+                            const UiConfig& config) const;
 };
 
 }  // namespace xpe::internal
