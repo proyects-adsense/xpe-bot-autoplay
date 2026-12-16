@@ -302,7 +302,27 @@ CombatAction CombatEngine::PriorityPassive(const CombatReport& report,
         Distance(snapshot.you.position, snapshot.enemy.position) < kCloseRange) {
         return CombatAction::DodgeGround;
     }
-    // 7) Wait (never approach first)
+    // 7) Already mid-attack → hold. Prevents input spam (double-tap buffered
+    // attacks). The attack animation plays out; next frame re-evaluates.
+    if (snapshot.you.attackingKnown && snapshot.you.attacking) {
+        return CombatAction::Hold;
+    }
+    // 8) Damage farming — enemy is NOT attacking, we're free, in close range.
+    // Passive doesn't chase, but doesn't waste a free hit either.
+    // Uses ChoosePositionalAttack → AttackLight normally (fast/safe),
+    // AttackHeavy if enemy is at kill percent.
+    if (snapshot.haveYou && snapshot.haveEnemy) {
+        const bool enemyThreat =
+            snapshot.enemy.attackingKnown && snapshot.enemy.attacking;
+        if (!enemyThreat) {
+            const double dist =
+                Distance(snapshot.you.position, snapshot.enemy.position);
+            if (dist < kCloseRange) {
+                return ChoosePositionalAttack(snapshot);
+            }
+        }
+    }
+    // 9) Wait (never approach first)
     return CombatAction::Hold;
 }
 
