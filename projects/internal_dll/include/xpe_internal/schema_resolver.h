@@ -10,8 +10,8 @@ class Resolver final {
 public:
     static Resolver& Instance();
 
-    void RequestRefresh();   // no bloquea; lanza worker si no está ocupado
-    void RefreshNow();       // bloqueante, para diagnóstico
+    void RequestRefresh();
+    void RefreshNow();
     void Shutdown();
     void Join();
     bool Busy() const noexcept;
