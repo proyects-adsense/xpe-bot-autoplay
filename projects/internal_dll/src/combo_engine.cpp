@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <unordered_map>
 
 namespace xpe::internal {
 namespace {
@@ -21,7 +22,6 @@ bool ValidPair(const RuntimeSnapshot& snapshot) {
            std::isfinite(snapshot.enemy.position.y);
 }
 
-// Aggregate hitbox containment (either facing) — used as fallback.
 bool Contains(const AttackBox& box, double x, double y) {
     const float lowX = std::min(box.x1, box.x2);
     const float highX = std::max(box.x1, box.x2);
@@ -52,7 +52,7 @@ constexpr int kDodgeStartupFrames = 4;
 
 // Walk combo chain from a given attackId to measure depth.
 int MeasureChainDepth(int followupAttackId,
-                     const std::map<int, AttackData>& attacks) {
+                     const std::unordered_map<int, AttackData>& attacks) {
     int depth = 1;
     int walkId = followupAttackId;
     for (int i = 0; i < 8 && walkId > 0; ++i) {
@@ -160,12 +160,10 @@ ComboAssessment ComboEngine::Evaluate(const RuntimeSnapshot& snapshot,
     const double dx = enemy.position.x - you.position.x;
     const double dy = enemy.position.y - you.position.y;
 
-    // Current attack must have hit — enemy inside hitbox on our facing side
     if (!InFacing(currentBoxIt->second, dx, dy, you.facing)) {
         result.reason = "enemy outside current attack hitbox (whiff, not combo)";
         return result;
     }
-    // Follow-up aggregate must be able to reach — enemy inside on same facing
     if (!InFacing(nextBoxIt->second, dx, dy, you.facing)) {
         result.reason = "enemy outside follow-up aggregate hitbox";
         return result;
@@ -191,7 +189,6 @@ ComboAssessment ComboEngine::Evaluate(const RuntimeSnapshot& snapshot,
     if (chainDepth >= 3)      score += 0.10f;
     else if (chainDepth == 2) score += 0.05f;
 
-    // Aggression adjustment (cosmetic — cannot flip true/soft)
     const float agg = (config.playstyle == Playstyle::Aggressive) ? 1.0f : 0.5f;
     score += (agg - 0.5f) * 0.05f;
 
@@ -214,7 +211,6 @@ ComboAssessment ComboEngine::Evaluate(const RuntimeSnapshot& snapshot,
     result.reason = buf;
 
     // ---- Input authorization ----
-    // TRUE combos with strong score authorize input. Soft combos never.
     result.inputReady = trueCombo && result.score >= 0.65f;
     return result;
 }
