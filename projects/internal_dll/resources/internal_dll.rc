@@ -1,4 +1,4 @@
-#include <windows.h>
+﻿#include <windows.h>
 
 IDI_ICON1 ICON "icon.ico"
 
@@ -11,7 +11,7 @@ VS_VERSION_INFO VERSIONINFO
 #else
  FILEFLAGS 0x0L
 #endif
- FILEOS VOS__WINDOWS64
+ FILEOS VOS_NT_WINDOWS32
  FILETYPE VFT_DLL
  FILESUBTYPE 0x0L
 BEGIN
@@ -34,3 +34,4 @@ BEGIN
   VALUE "Translation", 0x0409, 1200
  END
 END
+
