@@ -143,7 +143,6 @@ void Runtime::ReaderLoop() {
         DecisionState decision = decisionEngine_.Evaluate(
             snapshot, config.autoPlayEnabled, config);
 
-        // Fail-closed extendido
         const bool schemaOk = !snapshot.schema.stale;
         const bool noDrift = !snapshot.offsetsDriftDetected &&
                              !snapshot.staticRootLikelyStale;
@@ -155,14 +154,11 @@ void Runtime::ReaderLoop() {
             schemaOk && noDrift;
         inputGuard_.SetAuthorized(authorized);
 
-        // ---- INPUT EMISSION ----
+        // INPUT EMISSION — 5-arg call
         if (authorized) {
-            // Emitir la acción autorizada. InputEmitter valida internamente
-            // report.inputReady + actores + categoría.
             inputEmitter_.Emit(gameWindow_, inputGuard_,
                                decision.lastCombat, snapshot, keyBindings_);
         } else {
-            // Sin autorización: liberar dirección sostenida + teclas held
             inputEmitter_.ResetDirection(inputGuard_);
             inputGuard_.ReleaseAll();
         }
