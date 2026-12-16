@@ -8,6 +8,8 @@ add_library(xpe_internal SHARED
     src/dllmain.cpp
     src/runtime.cpp
     src/entity_reader.cpp
+    src/schema_cache.cpp
+    src/schema_resolver.cpp
     src/combat_types.cpp
     src/combo_engine.cpp
     src/mobility_engine.cpp
@@ -16,6 +18,7 @@ add_library(xpe_internal SHARED
     src/combat_engine.cpp
     src/decision_engine.cpp
     src/input_guard.cpp
+    src/input_emitter.cpp
     src/diagnostics.cpp
     src/config_store.cpp
     src/ui_model.cpp
@@ -27,7 +30,8 @@ target_include_directories(xpe_internal PRIVATE
     include
     data
 )
-target_compile_definitions(xpe_internal PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE XPE_INTERNAL_BUILD)
+target_compile_definitions(xpe_internal PRIVATE
+    WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE XPE_INTERNAL_BUILD)
 target_compile_options(xpe_internal PRIVATE /EHsc /W4 /permissive-)
 target_link_libraries(xpe_internal PRIVATE user32 gdi32)
 
