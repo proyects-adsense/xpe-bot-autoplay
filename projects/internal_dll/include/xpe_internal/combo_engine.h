@@ -1,6 +1,7 @@
 #pragma once
 
 #include "combat_types.h"
+#include "ui_model.h"
 
 namespace xpe::internal {
 
