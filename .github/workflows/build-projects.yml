@@ -2,21 +2,26 @@ name: Build XPE Bot projects
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
     paths:
-      - 'projects/loader/**'
-      - 'projects/internal_dll/**'
-      - '.github/workflows/build-projects.yml'
+      - "projects/**"
+      - ".github/workflows/build-projects.yml"
+
   pull_request:
-    branches: [main]
+    branches:
+      - main
     paths:
-      - 'projects/loader/**'
-      - 'projects/internal_dll/**'
-      - '.github/workflows/build-projects.yml'
+      - "projects/**"
+      - ".github/workflows/build-projects.yml"
+
   workflow_dispatch:
 
 permissions:
   contents: read
+
+env:
+  BUILD_CONFIGURATION: Release
 
 jobs:
   loader:
@@ -25,37 +30,136 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
+
+      - name: Verify loader resource metadata
+        shell: pwsh
+        run: |
+          $rc = "projects/loader/resources/loader.rc"
+
+          if (-not (Test-Path -LiteralPath $rc)) {
+            throw "Missing loader resource file: $rc"
+          }
+
+          $text = Get-Content -LiteralPath $rc -Raw
+
+          $required = @(
+            "VS_VERSION_INFO",
+            "VOS_NT_WINDOWS32",
+            "VFT_APP",
+            "CompanyName",
+            "FileDescription",
+            "FileVersion",
+            "OriginalFilename",
+            "ProductName"
+          )
+
+          foreach ($token in $required) {
+            if ($text -notmatch [regex]::Escape($token)) {
+              throw "Missing loader metadata token: $token"
+            }
+          }
 
       - name: Configure loader
         shell: pwsh
         run: |
-          cmake -S projects/loader `
+          cmake `
+            -S projects/loader `
             -B build-loader `
             -G "Visual Studio 17 2022" `
             -A x64
 
       - name: Build loader
         shell: pwsh
-        run: cmake --build build-loader --config Release --parallel
+        run: |
+          cmake --build build-loader `
+            --config $env:BUILD_CONFIGURATION `
+            --parallel
 
-      - name: Collect loader
+      - name: Package loader
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path artifacts\loader | Out-Null
-          $file = Get-ChildItem build-loader -Recurse -Filter xpe_loader.exe |
+          $out = "artifacts/loader"
+
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+
+          $exe = Get-ChildItem `
+            -Path "build-loader" `
+            -Recurse `
+            -File `
+            -Filter "xpe_loader.exe" |
             Select-Object -First 1
-          if (-not $file) {
+
+          if (-not $exe) {
             throw "xpe_loader.exe was not produced"
           }
-          Copy-Item $file.FullName artifacts\loader\xpe_loader.exe
+
+          $destination = Join-Path $out "xpe_loader.exe"
+          Copy-Item -LiteralPath $exe.FullName -Destination $destination
+
+          $pdb = Get-ChildItem `
+            -Path "build-loader" `
+            -Recurse `
+            -File `
+            -Filter "xpe_loader.pdb" |
+            Select-Object -First 1
+
+          if ($pdb) {
+            Copy-Item `
+              -LiteralPath $pdb.FullName `
+              -Destination (Join-Path $out "xpe_loader.pdb")
+          }
+
+          Copy-Item `
+            -LiteralPath "projects/loader/README.md" `
+            -Destination (Join-Path $out "README.md")
+
+          $info = (Get-Item -LiteralPath $destination).VersionInfo
+
+          Write-Host "Loader embedded version information:"
+          $info |
+            Format-List `
+              FileDescription,
+              FileVersion,
+              ProductName,
+              ProductVersion,
+              CompanyName,
+              OriginalFilename
+
+          $properties = @(
+            "FileDescription",
+            "FileVersion",
+            "ProductName",
+            "ProductVersion",
+            "CompanyName",
+            "OriginalFilename"
+          )
+
+          foreach ($property in $properties) {
+            if ([string]::IsNullOrWhiteSpace($info.$property)) {
+              throw "Loader property is empty: $property"
+            }
+          }
+
+          $hash = (Get-FileHash `
+            -Algorithm SHA256 `
+            -LiteralPath $destination).Hash
+
+          "$hash  xpe_loader.exe" |
+            Set-Content `
+              -LiteralPath (Join-Path $out "SHA256SUMS.txt") `
+              -Encoding ascii
+
+          Get-ChildItem -LiteralPath $out |
+            Select-Object Name, Length
 
       - name: Upload loader artifact
         uses: actions/upload-artifact@v4
         with:
           name: xpe-loader-windows-x64
-          path: artifacts/loader/xpe_loader.exe
+          path: artifacts/loader
           if-no-files-found: error
+          retention-days: 14
 
   internal_dll:
     name: Internal DLL Windows x64
@@ -63,34 +167,133 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
+
+      - name: Verify internal DLL resource metadata
+        shell: pwsh
+        run: |
+          $rc = "projects/internal_dll/resources/internal_dll.rc"
+
+          if (-not (Test-Path -LiteralPath $rc)) {
+            throw "Missing internal DLL resource file: $rc"
+          }
+
+          $text = Get-Content -LiteralPath $rc -Raw
+
+          $required = @(
+            "VS_VERSION_INFO",
+            "VOS_NT_WINDOWS32",
+            "VFT_DLL",
+            "CompanyName",
+            "FileDescription",
+            "FileVersion",
+            "OriginalFilename",
+            "ProductName"
+          )
+
+          foreach ($token in $required) {
+            if ($text -notmatch [regex]::Escape($token)) {
+              throw "Missing internal DLL metadata token: $token"
+            }
+          }
 
       - name: Configure internal DLL
         shell: pwsh
         run: |
-          cmake -S projects/internal_dll `
+          cmake `
+            -S projects/internal_dll `
             -B build-internal-dll `
             -G "Visual Studio 17 2022" `
             -A x64
 
       - name: Build internal DLL
         shell: pwsh
-        run: cmake --build build-internal-dll --config Release --parallel
+        run: |
+          cmake --build build-internal-dll `
+            --config $env:BUILD_CONFIGURATION `
+            --parallel
 
-      - name: Collect internal DLL
+      - name: Package internal DLL
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path artifacts\internal_dll | Out-Null
-          $file = Get-ChildItem build-internal-dll -Recurse -Filter xpe_internal.dll |
+          $out = "artifacts/internal_dll"
+
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+
+          $dll = Get-ChildItem `
+            -Path "build-internal-dll" `
+            -Recurse `
+            -File `
+            -Filter "xpe_internal.dll" |
             Select-Object -First 1
-          if (-not $file) {
+
+          if (-not $dll) {
             throw "xpe_internal.dll was not produced"
           }
-          Copy-Item $file.FullName artifacts\internal_dll\xpe_internal.dll
+
+          $destination = Join-Path $out "xpe_internal.dll"
+          Copy-Item -LiteralPath $dll.FullName -Destination $destination
+
+          $pdb = Get-ChildItem `
+            -Path "build-internal-dll" `
+            -Recurse `
+            -File `
+            -Filter "xpe_internal.pdb" |
+            Select-Object -First 1
+
+          if ($pdb) {
+            Copy-Item `
+              -LiteralPath $pdb.FullName `
+              -Destination (Join-Path $out "xpe_internal.pdb")
+          }
+
+          Copy-Item `
+            -LiteralPath "projects/internal_dll/README.md" `
+            -Destination (Join-Path $out "README.md")
+
+          $info = (Get-Item -LiteralPath $destination).VersionInfo
+
+          Write-Host "Internal DLL embedded version information:"
+          $info |
+            Format-List `
+              FileDescription,
+              FileVersion,
+              ProductName,
+              ProductVersion,
+              CompanyName,
+              OriginalFilename
+
+          $properties = @(
+            "FileDescription",
+            "FileVersion",
+            "ProductName",
+            "ProductVersion",
+            "CompanyName",
+            "OriginalFilename"
+          )
+
+          foreach ($property in $properties) {
+            if ([string]::IsNullOrWhiteSpace($info.$property)) {
+              throw "Internal DLL property is empty: $property"
+            }
+          }
+
+          $hash = (Get-FileHash `
+            -Algorithm SHA256 `
+            -LiteralPath $destination).Hash
+
+          "$hash  xpe_internal.dll" |
+            Set-Content `
+              -LiteralPath (Join-Path $out "SHA256SUMS.txt") `
+              -Encoding ascii
+
+          Get-ChildItem -LiteralPath $out |
+            Select-Object Name, Length
 
       - name: Upload internal DLL artifact
         uses: actions/upload-artifact@v4
         with:
           name: xpe-internal-dll-windows-x64
-          path: artifacts/internal_dll/xpe_internal.dll
+          path: artifacts/internal_dll
           if-no-files-found: error
+          retention-days: 14
