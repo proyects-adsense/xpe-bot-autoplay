@@ -136,6 +136,16 @@ void DrawValue(HDC dc, int x, int y, const char* key, const char* value,
     DrawTextLine(dc, x + 125, y, valueColor, value);
 }
 
+void DrawButtonCentered(HDC dc, const RECT& rect, COLORREF fillColor,
+                        COLORREF borderColor, COLORREF textColor,
+                        const char* text) {
+    RoundCard(dc, rect, fillColor, borderColor);
+    SetTextColor(dc, textColor);
+    SetBkMode(dc, TRANSPARENT);
+    RECT inner = rect;
+    DrawTextA(dc, text, -1, &inner, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+}
+
 const char* PageName(PanelPage page) {
     switch (page) {
         case PanelPage::Dashboard: return "Dashboard";
@@ -171,6 +181,33 @@ const char* KnownInt(int value, bool known, char* buffer, std::size_t size) {
     return buffer;
 }
 
+// --- Schema helpers ---
+
+schema::UiSnapshot CurrentSchemaUi() {
+    return schema::Cache::Instance().Snapshot();
+}
+
+bool SchemaBusy() {
+    return schema::Resolver::Instance().Busy();
+}
+
+struct SchemaVisual {
+    const char* label;
+    COLORREF color;
+};
+
+SchemaVisual SchemaStatusVisual(schema::Status status) {
+    switch (status) {
+        case schema::Status::NotRun:   return { "NOT RUN",  kMuted  };
+        case schema::Status::Scanning: return { "SCANNING", kYellow };
+        case schema::Status::Ready:    return { "READY",    kGreen  };
+        case schema::Status::Stale:    return { "STALE",    kRed    };
+        case schema::Status::Failed:   return { "FAILED",   kRed    };
+        case schema::Status::Partial:  return { "PARTIAL",  kYellow };
+    }
+    return { "UNKNOWN", kMuted };
+}
+
 void DrawActorCard(HDC dc, const RECT& rect, const char* title,
                    const Actor& actor, bool present, COLORREF accent) {
     RoundCard(dc, rect, kCard, accent);
@@ -203,6 +240,12 @@ void DrawActorCard(HDC dc, const RECT& rect, const char* title,
     KnownInt(actor.recoveryOptions, actor.recoveryOptionsKnown, recovery, sizeof(recovery));
     std::snprintf(line, sizeof(line), "stocks %s  recovery options %s", stocks, recovery);
     DrawTextLine(dc, rect.left + 16, rect.top + 164, kMuted, line);
+    // PowerID indicator (currently always 0 — confirmed later)
+    const char* attackIdStr = actor.attackIdKnown ? "confirmed" : "not-confirmed";
+    std::snprintf(line, sizeof(line), "attackId  %d (%s)",
+                  actor.attackId, attackIdStr);
+    DrawTextLine(dc, rect.left + 16, rect.top + 188,
+                 actor.attackIdKnown ? kGreen : kFaint, line);
 }
 
 }  // namespace
@@ -295,6 +338,7 @@ PanelAction NeonPanel::PollHotkeys() {
         config_.Apply([](UiConfig& value) { value.espEnabled = !value.espEnabled; });
     }
     if (edge(VK_F3, f3Down_)) return PanelAction::ConfirmOffsets;
+    if (edge(VK_F4, f4Down_)) return PanelAction::RefreshSchema;
     if (edge(VK_F10, f10Down_)) return PanelAction::RequestUnload;
     if (edge(config.panicHotkey, panicDown_)) {
         DisableAutomation();
@@ -385,6 +429,10 @@ void NeonPanel::HandleClick(int x, int y) {
             else if (InRect(x, y, MakeRect(644, 391, 688, 413))) {
                 config_.Apply([](UiConfig& value) { value.streamerMode = !value.streamerMode; });
             }
+            // Refresh Schema button — direct call to resolver
+            else if (InRect(x, y, MakeRect(760, 490, 940, 520))) {
+                schema::Resolver::Instance().RequestRefresh();
+            }
             break;
     }
     InvalidateRect(window_, nullptr, FALSE);
@@ -444,6 +492,8 @@ void NeonPanel::Paint(HDC dc, const RECT& rect) {
         decision = decision_;
     }
     const UiConfig config = Config();
+    const auto schemaUi = CurrentSchemaUi();
+    const auto schemaVis = SchemaStatusVisual(schemaUi.status);
 
     Fill(dc, rect, kTransparent);
     RECT body = MakeRect(0, 0, rect.right, rect.bottom);
@@ -476,19 +526,27 @@ void NeonPanel::Paint(HDC dc, const RECT& rect) {
         DrawTextLine(dc, 61, y + 13, active ? kText : kMuted, names[i]);
     }
 
-    DrawTextLine(dc, 24, rect.bottom - 84, kFaint, "F1  automation");
-    DrawTextLine(dc, 24, rect.bottom - 61, kFaint, "F2  visuals");
-    DrawTextLine(dc, 24, rect.bottom - 38, kRed, "END  panic / kill");
+    // Footer: hotkey reference
+    DrawTextLine(dc, 24, rect.bottom - 106, kFaint, "F1  automation");
+    DrawTextLine(dc, 24, rect.bottom - 83, kFaint, "F2  visuals");
+    DrawTextLine(dc, 24, rect.bottom - 60, kFaint, "F4  refresh schema");
+    DrawTextLine(dc, 24, rect.bottom - 37, kRed, "END  panic / kill");
 
     RECT header = MakeRect(kSidebarWidth + 1, 0, rect.right, 78);
     Fill(dc, header, RGB(11, 12, 17));
     DrawTextLine(dc, kSidebarWidth + 30, 20, kText, PageName(page_));
     DrawTextLine(dc, kSidebarWidth + 30, 44, kMuted, PageSubtitle(page_));
+
     const COLORREF stateColor = snapshot.processSafe ? kGreen : kYellow;
-    DrawTextLine(dc, rect.right - 252, 22, stateColor,
+    DrawTextLine(dc, rect.right - 252, 16, stateColor,
                  snapshot.processSafe ? "● INTERNAL ONLINE" : "● WAITING FOR TARGET");
-    DrawTextLine(dc, rect.right - 252, 46, kFaint,
+    DrawTextLine(dc, rect.right - 252, 38, kFaint,
                  snapshot.gameFocused ? "focus: game" : "focus: safe hold");
+    {
+        char schemaLine[64]{};
+        std::snprintf(schemaLine, sizeof(schemaLine), "schema: %s", schemaVis.label);
+        DrawTextLine(dc, rect.right - 252, 58, schemaVis.color, schemaLine);
+    }
 
     RECT content = MakeRect(kSidebarWidth + 30, 94, rect.right - 28, rect.bottom - 26);
     switch (page_) {
@@ -511,6 +569,8 @@ void NeonPanel::PaintDashboard(HDC dc, const RECT& content, const UiConfig& conf
         snapshot = snapshot_;
         decision = decision_;
     }
+    const auto schemaUi = CurrentSchemaUi();
+    const auto schemaVis = SchemaStatusVisual(schemaUi.status);
 
     const int left = content.left;
     const int top = content.top;
@@ -518,23 +578,27 @@ void NeonPanel::PaintDashboard(HDC dc, const RECT& content, const UiConfig& conf
     RECT control = MakeRect(left + 380, top, content.right, top + 218);
     RoundCard(dc, status, kCard);
     RoundCard(dc, control, kCard);
+
     DrawSectionLabel(dc, left + 18, top + 18, "RUNTIME STATUS", "read-only health and chain state");
     char line[180]{};
     std::snprintf(line, sizeof(line), "DLL state     %s",
                   snapshot.processSafe ? "loaded / process safe" : "waiting for process");
-    DrawTextLine(dc, left + 18, top + 68, kText, line);
+    DrawTextLine(dc, left + 18, top + 58, kText, line);
     std::snprintf(line, sizeof(line), "Entity list   %s", snapshot.entityList.status.c_str());
-    DrawTextLine(dc, left + 18, top + 92, snapshot.entityList.status == "entity-list-valid" ? kGreen : kYellow, line);
+    DrawTextLine(dc, left + 18, top + 80, snapshot.entityList.status == "entity-list-valid" ? kGreen : kYellow, line);
     std::snprintf(line, sizeof(line), "Actors        %zu", snapshot.actors.size());
-    DrawTextLine(dc, left + 18, top + 116, kText, line);
+    DrawTextLine(dc, left + 18, top + 102, kText, line);
     std::snprintf(line, sizeof(line), "Pair          local %s / enemy %s",
                   snapshot.haveYou ? "OK" : "WAIT",
                   snapshot.haveEnemy ? "OK" : "WAIT");
-    DrawTextLine(dc, left + 18, top + 140, snapshot.runtimeConfirmed ? kGreen : kYellow, line);
+    DrawTextLine(dc, left + 18, top + 124, snapshot.runtimeConfirmed ? kGreen : kYellow, line);
     std::snprintf(line, sizeof(line), "Camera        %s", snapshot.cameraStatus.c_str());
-    DrawTextLine(dc, left + 18, top + 164, snapshot.cameraValid ? kGreen : kYellow, line);
+    DrawTextLine(dc, left + 18, top + 146, snapshot.cameraValid ? kGreen : kYellow, line);
     std::snprintf(line, sizeof(line), "Decision      %s", decision.label.c_str());
-    DrawTextLine(dc, left + 18, top + 188, kMuted, line);
+    DrawTextLine(dc, left + 18, top + 168, kMuted, line);
+    std::snprintf(line, sizeof(line), "Schema        %s",
+                  schemaVis.label);
+    DrawTextLine(dc, left + 18, top + 190, schemaVis.color, line);
 
     DrawSectionLabel(dc, left + 398, top + 18, "QUICK CONTROL", "every input path is separately gated");
     DrawTextLine(dc, left + 398, top + 72, kText, "Auto Play / IA");
@@ -552,8 +616,8 @@ void NeonPanel::PaintDashboard(HDC dc, const RECT& content, const UiConfig& conf
                   decision.combatInputReady ? "input-ready" : "telemetry-only");
     DrawTextLine(dc, left + 398, top + 200, kYellow, line);
 
-    RECT you = MakeRect(left, top + 240, left + 360, top + 442);
-    RECT enemy = MakeRect(left + 380, top + 240, content.right, top + 442);
+    RECT you = MakeRect(left, top + 240, left + 360, top + 452);
+    RECT enemy = MakeRect(left + 380, top + 240, content.right, top + 452);
     DrawActorCard(dc, you, "LOCAL PLAYER", snapshot.you, snapshot.haveYou, kGreen);
     DrawActorCard(dc, enemy, "OPPONENT", snapshot.enemy, snapshot.haveEnemy, kRed);
 }
@@ -593,191 +657,4 @@ void NeonPanel::PaintPlaystyles(HDC dc, const RECT& content, const UiConfig& con
     std::snprintf(value, sizeof(value), "%d%%", config.reactionProbability);
     DrawTextLine(dc, left + 530, top + 260, kAmberBright, value);
     DrawTextLine(dc, left + 18, top + 320, kText, "Weapon pickup priority");
-    DrawSlider(dc, left + 260, top + 313, 260, config.pickupPriority);
-    std::snprintf(value, sizeof(value), "%d%%", config.pickupPriority);
-    DrawTextLine(dc, left + 530, top + 315, kAmberBright, value);
-    DrawTextLine(dc, left + 18, top + 375, kText, "Anti-pattern variability");
-    DrawSlider(dc, left + 260, top + 368, 260, config.antiPattern);
-    std::snprintf(value, sizeof(value), "%d%%", config.antiPattern);
-    DrawTextLine(dc, left + 530, top + 370, kAmberBright, value);
-
-    DrawSectionLabel(dc, left + 540, top + 160, "CONTEXT READ", "runtime-derived state only");
-    DrawChip(dc, left + 540, top + 208, 120, "Neutral", decision.context == DecisionContext::Neutral);
-    DrawChip(dc, left + 670, top + 208, 135, "Advantage", decision.context == DecisionContext::Advantage);
-    DrawChip(dc, left + 815, top + 208, 135, "Disadvantage", decision.context == DecisionContext::Disadvantage);
-    DrawChip(dc, left + 540, top + 252, 120, "Punish", decision.context == DecisionContext::Punish);
-    DrawTextLine(dc, left + 540, top + 310, kText, decision.label.c_str());
-    std::string combatLine = std::string("combat ") + decision.combatAction +
-                              " / " + decision.combatReason;
-    DrawTextLine(dc, left + 540, top + 334, kYellow, combatLine.c_str());
-    DrawTextLine(dc, left + 540, top + 370, kYellow,
-                 "Observe-only: PowerID and camera are not promoted from Entity bytes.");
-    DrawTextLine(dc, left + 540, top + 382, kMuted,
-                 "Passive: spacing and reaction. Balanced: neutral defaults.");
-}
-
-void NeonPanel::PaintCombat(HDC dc, const RECT& content, const UiConfig& config) {
-    const int left = content.left;
-    const int top = content.top;
-    RECT policy = MakeRect(left, top, left + 500, top + 430);
-    RECT data = MakeRect(left + 520, top, content.right, top + 430);
-    RoundCard(dc, policy, kCard);
-    RoundCard(dc, data, kCard);
-    DrawSectionLabel(dc, left + 18, top + 18, "COMBAT / COUNTER", "policy switches are inert until runtime and input gates pass");
-    DrawRow(dc, left + 18, top + 76, 450, "Auto Counter / Punish",
-            "react to validated attack-state windows", config.autoCounter);
-    DrawRow(dc, left + 18, top + 126, 450, "Auto Dodge",
-            "defensive response with focus and PID checks", config.autoDodge);
-    DrawRow(dc, left + 18, top + 176, 450, "Recovery Assist",
-            "manage jumps, dash and recovery options", config.recoveryAssist);
-    DrawRow(dc, left + 18, top + 226, 450, "Edge Guard",
-            "return-safe policy before offstage pursuit", config.edgeGuard);
-    DrawRow(dc, left + 18, top + 276, 450, "Weapon Pickup",
-            "pickup priority is policy-only until entities validate", config.weaponPickup);
-    DrawTextLine(dc, left + 18, top + 348, kYellow,
-                 "Attack tables are data; they do not prove a live PowerID.");
-    DrawTextLine(dc, left + 18, top + 374, kMuted,
-                 "No memory writes, hooks or speculative hitboxes are used here.");
-
-    DrawSectionLabel(dc, left + 540, top + 18, "COMBAT TELEMETRY", "current actor fields and confidence");
-    RuntimeSnapshot snapshot;
-    DecisionState decision;
-    {
-        std::lock_guard lock(stateMutex_);
-        snapshot = snapshot_;
-        decision = decision_;
-    }
-    char line[180]{};
-    std::snprintf(line, sizeof(line), "local attack state  %s",
-                  snapshot.haveYou && snapshot.you.attackingKnown
-                      ? (snapshot.you.attacking ? "attacking" : "idle") : "n/a");
-    DrawTextLine(dc, left + 540, top + 76, kText, line);
-    std::snprintf(line, sizeof(line), "enemy attack state  %s",
-                  snapshot.haveEnemy && snapshot.enemy.attackingKnown
-                      ? (snapshot.enemy.attacking ? "attacking" : "idle") : "n/a");
-    DrawTextLine(dc, left + 540, top + 102, kText, line);
-    std::snprintf(line, sizeof(line), "local stun  %s  / enemy stun  %s",
-                  snapshot.haveYou && snapshot.you.stunKnown ? "known" : "n/a",
-                  snapshot.haveEnemy && snapshot.enemy.stunKnown ? "known" : "n/a");
-    DrawTextLine(dc, left + 540, top + 128, kMuted, line);
-    DrawTextLine(dc, left + 540, top + 180, kBlue,
-                 "Dodge/recovery route: waiting for validated runtime state.");
-    DrawTextLine(dc, left + 540, top + 202, kMuted, snapshot.stageStatus.c_str());
-    DrawTextLine(dc, left + 540, top + 232, kYellow, decision.combatReason.c_str());
-    std::snprintf(line, sizeof(line), "combo %s  /  GC %s  /  counter %s",
-                  decision.comboEligible ? "eligible" : "hold",
-                  decision.gravityCancelEligible ? "eligible" : "hold",
-                  decision.counterEligible ? "eligible" : "hold");
-    DrawTextLine(dc, left + 540, top + 254, kText, line);
-    std::snprintf(line, sizeof(line), "offstage %s  /  input %s",
-                  decision.offstageEligible ? "eligible" : "hold",
-                  decision.combatInputReady ? "ready" : "blocked");
-    DrawTextLine(dc, left + 540, top + 280, kMuted, line);
-    DrawTextLine(dc, left + 540, top + 310, kMuted,
-                 "The panel exposes intent without authorizing unsafe input.");
-}
-
-void NeonPanel::PaintVisuals(HDC dc, const RECT& content, const UiConfig& config) {
-    RuntimeSnapshot snapshot;
-    {
-        std::lock_guard lock(stateMutex_);
-        snapshot = snapshot_;
-    }
-    const int left = content.left;
-    const int top = content.top;
-    RECT features = MakeRect(left, top, left + 500, top + 470);
-    RECT diagnostic = MakeRect(left + 520, top, content.right, top + 470);
-    RoundCard(dc, features, kCard);
-    RoundCard(dc, diagnostic, kCard);
-    DrawSectionLabel(dc, left + 18, top + 18, "ESP FEATURES", "all readings are gated by camera/runtime confidence");
-    DrawRow(dc, left + 18, top + 74, 450, "Players / entities",
-            "validated actor positions only", config.espPlayers);
-    DrawRow(dc, left + 18, top + 124, 450, "Boxes / outlines",
-            "disabled automatically without a camera transform", config.espBoxes || config.espOutlines,
-            !snapshot.cameraValid);
-    DrawRow(dc, left + 18, top + 174, 450, "Attack hitboxes",
-            "frame table is data-only until source is confirmed", config.espHitboxes,
-            !snapshot.cameraValid);
-    DrawRow(dc, left + 18, top + 224, 450, "Weapons",
-            "current weapon path must validate", config.espWeapons);
-    DrawRow(dc, left + 18, top + 274, 450, "State / health",
-            "damage, stun, dash and airborne when known", config.espState);
-    DrawRow(dc, left + 18, top + 324, 450, "Lines to enemies",
-            "requires valid projection", config.espLines,
-            !snapshot.cameraValid);
-    DrawRow(dc, left + 18, top + 374, 450, "Radar / mini-map",
-            "no heuristic camera projection", config.espRadar,
-            !snapshot.cameraValid);
-
-    DrawSectionLabel(dc, left + 540, top + 18, "VISUAL DIAGNOSTICS", "safe display when projection is unavailable");
-    const COLORREF warningColor = snapshot.cameraValid ? kGreen : kYellow;
-    DrawTextLine(dc, left + 540, top + 76, warningColor,
-                 snapshot.cameraValid ? "CAMERA VALIDATED" : "CAMERA NOT VALIDATED");
-    DrawTextLine(dc, left + 540, top + 108, kText, snapshot.cameraStatus.c_str());
-    DrawTextLine(dc, left + 540, top + 160, kMuted,
-                 "No boxes, hitboxes, lines or radar are drawn from guessed transforms.");
-    DrawTextLine(dc, left + 540, top + 202, kMuted,
-                 "F3 writes chain/vector state and confidence to the local CSV.");
-    char line[160]{};
-    std::snprintf(line, sizeof(line), "DisplayCache  Entity +0x4C8  Y +0x140  X +0x148");
-    DrawTextLine(dc, left + 540, top + 260, kAmberBright, line);
-    DrawTextLine(dc, left + 540, top + 294, kAmberBright,
-                 "Vector probes   +0x38 data / +0x48 length");
-    std::snprintf(line, sizeof(line), "chain %s   vector %s   entries %u",
-                  snapshot.entityList.chainOwner && snapshot.entityList.chainFinal ? "resolved" : "missing",
-                  snapshot.entityList.header && snapshot.entityList.entries
-                      ? snapshot.entityList.layout.c_str() : "missing",
-                  snapshot.entityList.validEntries);
-    DrawTextLine(dc, left + 540, top + 350, kText, line);
-}
-
-void NeonPanel::PaintSettings(HDC dc, const RECT& content, const UiConfig& config) {
-    const int left = content.left;
-    const int top = content.top;
-    RECT slots = MakeRect(left, top, content.right, top + 205);
-    RECT general = MakeRect(left, top + 225, left + 500, top + 470);
-    RECT offsets = MakeRect(left + 520, top + 225, content.right, top + 470);
-    RoundCard(dc, slots, kCard);
-    RoundCard(dc, general, kCard);
-    RoundCard(dc, offsets, kCard);
-
-    DrawSectionLabel(dc, left + 18, top + 18, "CONFIG SLOTS", "save, load or reset a visual/decision profile");
-    for (std::size_t i = 0; i < ConfigStore::SlotCount; ++i) {
-        const int x = left + 18 + static_cast<int>(i) * 190;
-        const bool selected = selectedSlot_ == i;
-        const bool used = config_.SlotUsed(i);
-        RoundCard(dc, MakeRect(x, top + 56, x + 170, top + 128),
-                  selected ? RGB(58, 43, 10) : kCardRaised,
-                  selected ? kAmberDim : kBorder);
-        char title[32]{};
-        std::snprintf(title, sizeof(title), "Slot %zu", i + 1);
-        DrawTextLine(dc, x + 16, top + 72, selected ? kAmberBright : kText, title);
-        DrawTextLine(dc, x + 16, top + 98, used ? kGreen : kMuted,
-                     used ? "saved profile" : "empty");
-    }
-    RoundCard(dc, MakeRect(left + 18, top + 145, left + 230, top + 188), RGB(58, 43, 10), kAmberDim);
-    RoundCard(dc, MakeRect(left + 245, top + 145, left + 475, top + 188), kCardRaised);
-    RoundCard(dc, MakeRect(left + 490, top + 145, left + 720, top + 188), RGB(55, 24, 26), kRed);
-    DrawTextLine(dc, left + 38, top + 159, kAmberBright, "Save Current Slot");
-    DrawTextLine(dc, left + 270, top + 159, kText, "Load Slot");
-    DrawTextLine(dc, left + 515, top + 159, kRed, "Reset to Defaults");
-
-    DrawSectionLabel(dc, left + 18, top + 243, "GENERAL", "menu safety and ownership boundaries");
-    DrawRow(dc, left + 18, top + 295, 450, "Streamer Mode",
-            "hide the panel while capture is active", config.streamerMode);
-    DrawTextLine(dc, left + 18, top + 354, kText, "Menu hotkey     INSERT");
-    DrawTextLine(dc, left + 18, top + 380, kText, "Panic hotkey    END");
-    DrawTextLine(dc, left + 18, top + 424, kMuted,
-                 "Discord RPC is loader-owned; DLL stays internal and local.");
-
-    DrawSectionLabel(dc, left + 540, top + 243, "OFFSETS / DIAGNOSTICS", "read-only probes and F3 report");
-    DrawValue(dc, left + 540, top + 294, "DisplayCache", "+0x4C8", kAmberBright);
-    DrawValue(dc, left + 540, top + 320, "Position Y", "+0x140", kAmberBright);
-    DrawValue(dc, left + 540, top + 346, "Position X", "+0x148", kAmberBright);
-    DrawValue(dc, left + 540, top + 372, "Vector data", "+0x38", kAmberBright);
-    DrawValue(dc, left + 540, top + 398, "Vector length", "+0x48", kAmberBright);
-    DrawTextLine(dc, left + 540, top + 438, kMuted,
-                 "F3 confirms chain/vector state without modifying memory.");
-}
-
-}  // namespace xpe::internal
+    DrawSlider(dc, left + 260, top + 313
