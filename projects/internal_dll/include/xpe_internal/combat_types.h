@@ -1,70 +1,136 @@
 #pragma once
 
 #include "actor.h"
-#include "ui_model.h"
 
+#include <cstdint>
 #include <string>
 
 namespace xpe::internal {
 
 enum class CombatAction {
-    Hold,
-    ComboFollowup,
-    GravityCancel,
-    Dodge,
-    Dash,
-    FastFall,
+    None,
+    Idle,
+    Approach,
+    Retreat,
     Jump,
+    Dash,
+    AttackLight,
+    AttackHeavy,
+    AttackSpecial,
+    AttackAerial,
+    DodgeGround,
+    DodgeAir,
+    DodgeForward,
+    DodgeBackward,
+    GravityCancel,
     Recover,
-    Punish,
     EdgeGuard,
+    Punish,
+    ComboFollowup,
+    PickupWeapon,
 };
 
-struct ComboAssessment {
+inline const char* CombatActionName(CombatAction action) noexcept {
+    switch (action) {
+        case CombatAction::None:         return "none";
+        case CombatAction::Idle:         return "idle";
+        case CombatAction::Approach:     return "approach";
+        case CombatAction::Retreat:      return "retreat";
+        case CombatAction::Jump:         return "jump";
+        case CombatAction::Dash:         return "dash";
+        case CombatAction::AttackLight:  return "light";
+        case CombatAction::AttackHeavy:  return "heavy";
+        case CombatAction::AttackSpecial:return "special";
+        case CombatAction::AttackAerial: return "aerial";
+        case CombatAction::DodgeGround:  return "dodge-ground";
+        case CombatAction::DodgeAir:     return "dodge-air";
+        case CombatAction::DodgeForward: return "dodge-fwd";
+        case CombatAction::DodgeBackward:return "dodge-back";
+        case CombatAction::GravityCancel:return "gravity-cancel";
+        case CombatAction::Recover:      return "recover";
+        case CombatAction::EdgeGuard:    return "edge-guard";
+        case CombatAction::Punish:       return "punish";
+        case CombatAction::ComboFollowup:return "combo";
+        case CombatAction::PickupWeapon: return "pickup";
+    }
+    return "unknown";
+}
+
+inline bool IsAttackAction(CombatAction a) noexcept {
+    return a == CombatAction::AttackLight || a == CombatAction::AttackHeavy ||
+           a == CombatAction::AttackSpecial || a == CombatAction::AttackAerial ||
+           a == CombatAction::ComboFollowup || a == CombatAction::Punish ||
+           a == CombatAction::EdgeGuard || a == CombatAction::GravityCancel;
+}
+
+inline bool IsMovementAction(CombatAction a) noexcept {
+    return a == CombatAction::Approach || a == CombatAction::Retreat ||
+           a == CombatAction::Jump || a == CombatAction::Dash;
+}
+
+inline bool IsDefensiveAction(CombatAction a) noexcept {
+    return a == CombatAction::DodgeGround || a == CombatAction::DodgeAir ||
+           a == CombatAction::DodgeForward || a == CombatAction::DodgeBackward ||
+           a == CombatAction::Recover;
+}
+
+struct ComboReport {
     bool eligible = false;
-    bool tableValidated = false;
-    bool inputReady = false;
-    int currentAttackId = 0;
-    int followupAttackId = 0;
-    int currentFrame = 0;
+    bool trueCombo = false;
+    CombatAction action = CombatAction::None;
+    int proposedMoveId = 0;
+    std::uint32_t startupFrames = 0;
+    std::uint32_t hitstunFrames = 0;
+    std::uint32_t windowFrames = 0;
+    float score = 0.0f;
+    std::string chainName;
     std::string reason = "combo data not confirmed";
 };
 
-struct MobilityAssessment {
-    CombatAction action = CombatAction::Hold;
+struct CounterReport {
     bool eligible = false;
-    bool gravityCancelEligible = false;
-    bool inputReady = false;
+    bool punishWindow = false;
+    CombatAction action = CombatAction::None;
+    int proposedMoveId = 0;
+    std::uint32_t windowFrames = 0;
+    float score = 0.0f;
+    std::string reason = "counter data not confirmed";
+};
+
+struct MobilityReport {
+    bool eligible = false;
+    bool gravityCancel = false;
+    bool dodgeAvailable = false;
+    CombatAction action = CombatAction::None;
+    float score = 0.0f;
     std::string reason = "mobility data not confirmed";
 };
 
-struct OffstageAssessment {
-    CombatAction action = CombatAction::Hold;
+struct OffstageReport {
     bool eligible = false;
-    bool inputReady = false;
+    bool recoveryNeeded = false;
+    bool edgeGuardOpportunity = false;
+    CombatAction action = CombatAction::None;
+    float score = 0.0f;
     std::string reason = "stage geometry not confirmed";
-};
-
-struct CounterAssessment {
-    bool punishWindow = false;
-    bool eligible = false;
-    bool inputReady = false;
-    int observedAttackId = 0;
-    int observedFrame = 0;
-    std::string reason = "counter data not confirmed";
 };
 
 struct CombatReport {
     bool runtimeValid = false;
     bool inputReady = false;
-    CombatAction recommended = CombatAction::Hold;
+    CombatAction recommended = CombatAction::None;
+    int proposedMoveId = 0;
+    float score = 0.0f;
     std::string reason = "combat runtime not confirmed";
-    ComboAssessment combo{};
-    MobilityAssessment mobility{};
-    OffstageAssessment offstage{};
-    CounterAssessment counter{};
-};
 
-const char* CombatActionName(CombatAction action) noexcept;
+    ComboReport combo{};
+    CounterReport counter{};
+    MobilityReport mobility{};
+    OffstageReport offstage{};
+
+    bool adaptiveMode = false;
+    std::string adaptiveNote;
+    std::uint64_t decisionFrame = 0;
+};
 
 }  // namespace xpe::internal
