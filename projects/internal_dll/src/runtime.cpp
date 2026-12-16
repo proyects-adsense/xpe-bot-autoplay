@@ -1,4 +1,5 @@
 #include "xpe_internal/runtime.h"
+#include "xpe_internal/schema_resolver.h"
 
 #include <Windows.h>
 #include <chrono>
@@ -7,11 +8,8 @@ namespace xpe::internal {
 namespace {
 
 HWND FindCurrentProcessWindow() {
-    struct Context {
-        DWORD pid;
-        HWND window;
-    } context{ GetCurrentProcessId(), nullptr };
-
+    struct Context { DWORD pid; HWND window; }
+        context{ GetCurrentProcessId(), nullptr };
     EnumWindows([](HWND window, LPARAM parameter) -> BOOL {
         auto* context = reinterpret_cast<Context*>(parameter);
         DWORD pid = 0;
@@ -51,11 +49,14 @@ void Runtime::Start(HMODULE module) {
     espEnabled_.store(true);
     diagnostics_.Start();
 
+    // Auto-refresh del schema una vez al arrancar. No bloquea — corre en
+    // el worker del resolver.
+    schema::Resolver::Instance().RequestRefresh();
+
     try {
         readerThread_ = std::thread(&Runtime::ReaderLoop, this);
         panelThread_ = std::thread(&Runtime::PanelLoop, this);
     } catch (...) {
-        // Do not leave one worker executing against a half-started DLL.
         RequestStop(false);
         JoinWorkers();
     }
@@ -71,8 +72,6 @@ void Runtime::RequestStop(bool unloadModule) {
 }
 
 void Runtime::OnProcessDetach(bool processTerminating) {
-    // DllMain runs under the loader lock. Do not join threads, allocate, or
-    // call SendInput here; the clean self-unload path already stopped workers.
     processTerminating_.store(processTerminating);
     botEnabled_.store(false);
     stopRequested_.store(true);
@@ -85,6 +84,9 @@ void Runtime::WaitForStop() {
 }
 
 void Runtime::JoinWorkers() {
+    // Apagar resolver antes que reader/panel para que el worker no toque
+    // cache compartido mientras hacemos teardown.
+    schema::Resolver::Instance().Shutdown();
     if (readerThread_.joinable()) readerThread_.join();
     if (panelThread_.joinable()) panelThread_.join();
     inputGuard_.ReleaseAll();
@@ -128,14 +130,25 @@ void Runtime::ReaderLoop() {
         const UiConfig config = panel_.Config();
         botEnabled_.store(config.autoPlayEnabled);
         espEnabled_.store(config.espEnabled);
+
         DecisionState decision = decisionEngine_.Evaluate(
             snapshot, config.autoPlayEnabled, config);
+
+        // Fail-closed extendido: si el schema está stale, si hay drift de
+        // offsets en runtime, o si StaticRootRva se detectó stale → no input.
+        const bool schemaOk = !snapshot.schema.stale;
+        const bool noDrift = !snapshot.offsetsDriftDetected &&
+                             !snapshot.staticRootLikelyStale;
+
         const bool authorized = inputGuard_.CanSend(
             gameWindow_, config.autoPlayEnabled, snapshot.haveYou,
             snapshot.haveEnemy, snapshot.processSafe) &&
-            snapshot.gameFocused && decision.maySendInput;
+            snapshot.gameFocused && decision.maySendInput &&
+            schemaOk && noDrift;
         inputGuard_.SetAuthorized(authorized);
-        if (!authorized) inputGuard_.ReleaseAll();
+        if (!authorized) {
+            inputGuard_.ReleaseAll();
+        }
 
         Publish(snapshot, decision);
         diagnostics_.Write(snapshot, decision);
@@ -163,6 +176,10 @@ void Runtime::PanelLoop() {
                 break;
             case PanelAction::ConfirmOffsets:
                 diagnostics_.Write(snapshot, decision, true);
+                break;
+            case PanelAction::RefreshSchema:
+                // Dispara resolución del schema en el worker del resolver.
+                schema::Resolver::Instance().RequestRefresh();
                 break;
             case PanelAction::Panic:
                 SetBotEnabled(false);
