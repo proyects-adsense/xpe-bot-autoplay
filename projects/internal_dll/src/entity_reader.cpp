@@ -14,10 +14,10 @@
 namespace xpe::internal {
 namespace {
 
-// --- Drift detection: lecturas fallidas consecutivas ---
+// ---- Drift detection counters ----
 std::atomic<int> g_chainFails{0};
 std::atomic<int> g_readFails{0};
-constexpr int kDriftThreshold = 60;  // ~1s a 60fps
+constexpr int kDriftThreshold = 60;  // ~1s at 60fps
 
 bool IsWorldPosition(const Vec2& position) noexcept {
     return std::isfinite(position.x) && std::isfinite(position.y) &&
@@ -151,6 +151,7 @@ bool EntityReader::ReadActor(std::uintptr_t entity, Actor& actor) const {
     actor.damageKnown = true;
     actor.localMarkerKnown = true;
 
+    // ---- Optional fields (safe, silently skipped if unreadable) ----
     int optional = 0;
     if (ReadBoundedInt(entity + offsets::EntityAirborne, 0, 1, optional)) {
         actor.airborne = optional; actor.airborneKnown = true;
@@ -192,11 +193,68 @@ bool EntityReader::ReadActor(std::uintptr_t entity, Actor& actor) const {
         }
     }
 
-    // PowerID: sigue sin confirmarse en Entity. Se mantiene 0 hasta resolver
-    // el paso Entity → PhysObject → PowerID.
-    actor.attackId = 0;
-    actor.attackIdKnown = false;
+    // ========================================================================
+    //  COMBAT FIELDS — guarded by offsets being set (non-zero)
+    // ========================================================================
+    //
+    // Each block is compile-time dead code when the offset is 0x000 (default
+    // placeholder). When you fill in the real offsets, each block activates
+    // automatically. Zero runtime cost when disabled.
 
+    // ---- attackId: Entity → PhysObject → PowerID (2-level pointer chain) ----
+    if (offsets::EntityPhysObject != 0x000 && offsets::PhysObjectPowerID != 0x000) {
+        std::uintptr_t physObject = 0;
+        if (safe::ReadPointer(entity + offsets::EntityPhysObject, physObject)) {
+            std::uint32_t powerId = 0;
+            if (safe::Read(physObject + offsets::PhysObjectPowerID, powerId) &&
+                powerId > 0 && powerId < 5000) {
+                actor.attackId = static_cast<int>(powerId);
+                actor.attackIdKnown = true;
+            }
+        }
+    }
+
+    // ---- attackFrame: direct int field ----
+    if (offsets::EntityAttackFrame != 0x000) {
+        int frame = 0;
+        if (safe::Read(entity + offsets::EntityAttackFrame, frame) &&
+            frame >= 0 && frame <= 100) {
+            actor.attackFrame = frame;
+            actor.attackFrameKnown = true;
+        }
+    }
+
+    // ---- hitstun: direct int field (may differ from stun) ----
+    if (offsets::EntityHitstun != 0x000) {
+        int hitstun = 0;
+        if (safe::Read(entity + offsets::EntityHitstun, hitstun) &&
+            hitstun >= 0 && hitstun <= 500) {
+            actor.hitstun = hitstun;
+            actor.hitstunKnown = true;
+        }
+    }
+
+    // ---- dodgeAvailable: direct int field (>0 = usable) ----
+    if (offsets::EntityDodgeAvailable != 0x000) {
+        int dodgeAvail = 0;
+        if (safe::Read(entity + offsets::EntityDodgeAvailable, dodgeAvail) &&
+            dodgeAvail >= 0 && dodgeAvail <= 100) {
+            actor.dodgeAvailable = dodgeAvail;
+            actor.dodgeAvailableKnown = true;
+        }
+    }
+
+    // ---- jumpsRemaining: direct int field ----
+    if (offsets::EntityJumpsRemaining != 0x000) {
+        int jumps = 0;
+        if (safe::Read(entity + offsets::EntityJumpsRemaining, jumps) &&
+            jumps >= 0 && jumps <= 10) {
+            actor.jumpsRemaining = jumps;
+            actor.jumpsRemainingKnown = true;
+        }
+    }
+
+    // ---- Weapon chain ----
     std::uintptr_t weapon = 0;
     if (safe::ReadPointer(entity + offsets::EntityCurrentWeapon, weapon)) {
         std::uintptr_t currentWeapon = 0;
@@ -323,8 +381,8 @@ RuntimeSnapshot EntityReader::Read() const {
     snapshot.airBase = reinterpret_cast<std::uintptr_t>(GetModuleHandleA("Adobe AIR.dll"));
     if (!snapshot.airBase) {
         g_chainFails.fetch_add(1);
-        runtime.staticRootLikelyStale =
-            g_chainFails.load() >= kDriftThreshold;
+        runtime.consecutiveChainFails = g_chainFails.load();
+        runtime.staticRootLikelyStale = g_chainFails.load() >= kDriftThreshold;
         return runtime;
     }
 
@@ -445,7 +503,6 @@ RuntimeSnapshot EntityReader::Read() const {
         IsWorldPosition(runtime.you.position) &&
         IsWorldPosition(runtime.enemy.position);
 
-    // Reset read-fail counter si todo va bien.
     if (runtime.haveYou && runtime.haveEnemy) g_readFails.store(0);
 
     return runtime;
