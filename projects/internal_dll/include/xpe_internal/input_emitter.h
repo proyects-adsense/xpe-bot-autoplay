@@ -8,9 +8,9 @@
 
 namespace xpe::internal {
 
-// Keyboard bindings for Brawlhalla. Defaults are the common keyboard layout
-// (WASD + JKL + Space + Shift). Users with different bindings override these
-// in ConfigStore (next iteration).
+// Keyboard bindings for Brawlhalla. Defaults match the common keyboard layout
+// (WASD + JKL + Space + Shift). Users with custom bindings override these via
+// ConfigStore persistence (future iteration).
 struct KeyBindings {
     WORD left         = 0x41;    // A
     WORD right        = 0x44;    // D
@@ -24,14 +24,22 @@ struct KeyBindings {
 };
 
 // Translates a CombatReport + RuntimeSnapshot into actual keyboard input via
-// InputGuard. Every action respects the guard's authorization gates. Returns
-// true if the input sequence was emitted.
+// InputGuard. Stateful:
+//   - Sustained direction (Approach/Retreat) is held across frames.
+//   - Switching to a one-shot action releases the sustained direction first,
+//     then emits the action, avoiding the "Chord steals the hold" bug.
+//   - ResetDirection() / ReleaseAll() must be called on bot disable/shutdown.
 class InputEmitter final {
 public:
     bool Emit(HWND gameWindow, InputGuard& guard,
               const CombatReport& report,
               const RuntimeSnapshot& snapshot,
-              const KeyBindings& bindings) const;
+              const KeyBindings& bindings);
+
+    void ResetDirection(InputGuard& guard) noexcept;
+
+private:
+    WORD heldDirection_ = 0;
 };
 
 }  // namespace xpe::internal
