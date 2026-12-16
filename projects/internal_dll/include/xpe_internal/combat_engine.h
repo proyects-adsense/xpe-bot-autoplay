@@ -16,13 +16,14 @@ public:
     CombatReport Evaluate(const RuntimeSnapshot& snapshot,
                           const UiConfig& config) const;
 
+    // Diagnostics read-only (para la UI / F3)
     void ResetMemory() const;
+    float CurrentAggression() const;
     std::uint32_t OpponentAttackCount() const;
     std::uint32_t OpponentDodgeCount() const;
     std::uint32_t OpponentJumpCount() const;
     std::uint32_t OurDeaths() const;
     std::uint32_t EnemyDeaths() const;
-    float CurrentAggression() const;
     double AverageDistance() const;
 
 private:
@@ -36,6 +37,8 @@ private:
         double averageDistance = 0.0;
         double minDistance = 1e9;
         double maxDistance = 0.0;
+        int lastOurStocks = 3;
+        int lastEnemyStocks = 3;
         std::uint64_t lastOpponentAttackMs = 0;
         std::uint64_t lastOpponentDodgeMs = 0;
         std::uint64_t lastOpponentJumpMs = 0;
@@ -43,8 +46,6 @@ private:
         std::uint64_t lastUpdateMs = 0;
         std::uint64_t windowStartMs = 0;
         std::uint32_t recentAttacksWindow = 0;
-        int lastOurStocks = 3;
-        int lastEnemyStocks = 3;
         bool wasRuntimeValid = false;
         std::uint64_t invalidSinceMs = 0;
         float cachedAggression = 0.5f;
@@ -56,21 +57,21 @@ private:
 
     CombatAction PriorityPassive(const CombatReport& report,
                                  const RuntimeSnapshot& snapshot) const;
-    CombatAction PriorityAggressive(const CombatReport& report,
-                                    const RuntimeSnapshot& snapshot) const;
     CombatAction PriorityBalanced(const CombatReport& report,
                                   const RuntimeSnapshot& snapshot) const;
+    CombatAction PriorityAggressive(const CombatReport& report,
+                                    const RuntimeSnapshot& snapshot) const;
     CombatAction PriorityAdaptive(const CombatReport& report,
                                   const RuntimeSnapshot& snapshot,
                                   float aggression) const;
 
-    bool CanEmitInput(const RuntimeSnapshot& snapshot,
-                      const UiConfig& config,
-                      const CombatReport& report) const;
-
     CombatAction ChoosePositionalAttack(const RuntimeSnapshot& snapshot) const;
     void AttachScoreAndReason(CombatReport& report,
                               const RuntimeSnapshot& snapshot) const;
+
+    bool CanEmitInput(const RuntimeSnapshot& snapshot,
+                      const UiConfig& config,
+                      const CombatReport& report) const;
 
     ComboEngine combo_{};
     CounterEngine counter_{};
