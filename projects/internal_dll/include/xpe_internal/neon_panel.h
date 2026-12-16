@@ -13,6 +13,7 @@ enum class PanelAction {
     None,
     TogglePanel,
     ConfirmOffsets,
+    RefreshSchema,      // <-- NUEVO
     Panic,
     RequestUnload,
 };
@@ -39,6 +40,9 @@ private:
     void PaintCombat(HDC dc, const RECT& content, const UiConfig& config);
     void PaintVisuals(HDC dc, const RECT& content, const UiConfig& config);
     void PaintSettings(HDC dc, const RECT& content, const UiConfig& config);
+    // <-- NUEVO: sección de offsets dentro de Settings
+    void PaintOffsetsSection(HDC dc, const RECT& content,
+                             const SchemaStatus& schema);
 
     HINSTANCE instance_ = nullptr;
     HWND gameWindow_ = nullptr;
@@ -57,6 +61,7 @@ private:
     DecisionState decision_{};
     ConfigStore config_{};
     mutable std::mutex stateMutex_;
+    PanelAction pendingAction_ = PanelAction::None;  // <-- NUEVO: acción diferida
 };
 
 }  // namespace xpe::internal
