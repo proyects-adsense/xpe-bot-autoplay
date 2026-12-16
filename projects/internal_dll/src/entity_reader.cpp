@@ -1,0 +1,417 @@
+#include "xpe_internal/entity_reader.h"
+
+#include "xpe_internal/offsets.h"
+#include "xpe_internal/safe_read.h"
+
+#include <Windows.h>
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <utility>
+
+namespace xpe::internal {
+namespace {
+
+bool IsWorldPosition(const Vec2& position) noexcept {
+    return std::isfinite(position.x) && std::isfinite(position.y) &&
+           position.x > -5000.0 && position.x < 5000.0 &&
+           position.y > -5000.0 && position.y < 5000.0;
+}
+
+const char* WeaponName(int id) {
+    switch (id) {
+        case 1: return "Base";
+        case 3: return "Sword";
+        case 4: return "Hammer";
+        case 5: return "Lance";
+        case 6: return "Pistol";
+        case 7: return "Spear";
+        case 8: return "Katar";
+        case 9: return "Axe";
+        case 10: return "Bow";
+        case 11: return "Fists";
+        case 12: return "Scythe";
+        case 13: return "Cannon";
+        case 14: return "Orb";
+        case 16: return "Greatsword";
+        default: return nullptr;
+    }
+}
+
+int NormalizeWeapon(std::uint32_t raw) {
+    switch (raw) {
+        case 0x3C8A: return 1;
+        case 0x4077: return 6;
+        case 0x448D: return 3;
+        case 0x4EEB: return 5;
+        case 0x5325: return 4;
+        case 0x62CD: return 7;
+        case 0x66C6: return 8;
+        case 0x6BFD: return 10;
+        case 0x717E: return 9;
+        case 0x76D9: return 11;
+        case 0x8450: return 12;
+        case 0x8D0D: return 13;
+        case 0x9257: return 14;
+        case 0xAD36: return 16;
+        case 0: return 1;
+        default: return raw <= 32 ? static_cast<int>(raw) : 0;
+    }
+}
+
+bool HasEntity(const std::vector<std::uintptr_t>& entities, std::uintptr_t entity) {
+    return std::find(entities.begin(), entities.end(), entity) != entities.end();
+}
+
+bool IsLocalMarker(int marker) noexcept {
+    return marker == 9 || marker == 41;
+}
+
+bool IsConfirmedOpponent(const Actor& actor) {
+    // A second finite position is not enough to call an object an enemy. Keep
+    // the pairing fail-closed until both player identity fields are readable.
+    return actor.valid && actor.hasLegend && actor.weaponKnown &&
+           !IsLocalMarker(actor.localMarker);
+}
+
+bool ReadBoundedInt(std::uintptr_t address, int low, int high, int& output) {
+    int value = 0;
+    if (!safe::Read(address, value) || value < low || value > high) return false;
+    output = value;
+    return true;
+}
+
+}  // namespace
+
+bool EntityReader::ReadWorldPosition(std::uintptr_t entity, Vec2& position) const {
+    position = {};
+    if (!safe::IsLikelyPointer(entity)) return false;
+
+    std::uintptr_t display = 0;
+    if (!safe::ReadPointer(entity + offsets::EntityDisplayCache, display)) return false;
+
+    if (!safe::Read(display + offsets::DisplayCacheX, position.x) ||
+        !safe::Read(display + offsets::DisplayCacheY, position.y)) {
+        position = {};
+        return false;
+    }
+    return IsWorldPosition(position);
+}
+
+bool EntityReader::ReadActor(std::uintptr_t entity, Actor& actor) const {
+    actor = {};
+    if (!safe::IsLikelyPointer(entity)) return false;
+    if (!ReadWorldPosition(entity, actor.position)) return false;
+
+    std::uint8_t facing = 0;
+    std::uint32_t localMarker = 0;
+    if (!safe::Read(entity + offsets::EntityFacing, facing) ||
+        !safe::Read(entity + offsets::EntityLocalMarker, localMarker) ||
+        !safe::Read(entity + offsets::EntityDamage, actor.damage)) {
+        return false;
+    }
+    if (facing > 1 || !std::isfinite(actor.damage) ||
+        actor.damage < 0.0 || actor.damage > 1000.0) {
+        return false;
+    }
+
+    actor.entity = entity;
+    actor.facing = static_cast<int>(facing);
+    actor.facingKnown = true;
+    actor.localMarker = static_cast<int>(localMarker);
+    actor.damageKnown = true;
+    actor.localMarkerKnown = true;
+
+    int optional = 0;
+    if (ReadBoundedInt(entity + offsets::EntityAirborne, 0, 1, optional)) {
+        actor.airborne = optional;
+        actor.airborneKnown = true;
+    }
+    if (ReadBoundedInt(entity + offsets::EntityDash, 0, 100000, optional)) {
+        actor.dashing = optional;
+        actor.dashingKnown = true;
+    }
+    if (ReadBoundedInt(entity + offsets::EntityStun, 0, 100000, optional)) {
+        actor.stun = optional;
+        actor.stunKnown = true;
+    }
+    if (ReadBoundedInt(entity + offsets::EntityDead, 0, 1, optional)) {
+        actor.dead = optional;
+        actor.deadKnown = true;
+    }
+    if (ReadBoundedInt(entity + offsets::EntityEdgeState, 0, 1, optional)) {
+        actor.edgeState = optional;
+        actor.edgeStateKnown = true;
+    }
+    if (ReadBoundedInt(entity + offsets::EntityStocks, 0, 10, optional)) {
+        actor.stocks = optional;
+        actor.stocksKnown = true;
+    }
+    if (ReadBoundedInt(entity + offsets::EntityRecoveryOptions, 0, 100000, optional)) {
+        actor.recoveryOptions = optional;
+        actor.recoveryOptionsKnown = true;
+    }
+    if (ReadBoundedInt(entity + offsets::EntityKnockedBack, 0, 1, optional)) {
+        actor.knockedBack = optional;
+        actor.knockedBackKnown = true;
+    }
+
+    if (safe::Read(entity + offsets::EntityAttacking, actor.attacking)) {
+        actor.attackingKnown = actor.attacking <= 1;
+        if (!actor.attackingKnown) actor.attacking = 0;
+    }
+
+    std::uintptr_t legend = 0;
+    if (safe::ReadPointer(entity + offsets::EntityLegend, legend)) {
+        std::uint32_t legendId = 0;
+        if (safe::Read(legend + offsets::HeroLegendId, legendId) &&
+            legendId > 0 && legendId < 1000) {
+            actor.legendId = static_cast<int>(legendId);
+            actor.hasLegend = true;
+        }
+    }
+
+    // PowerID is confirmed on the captured PhysObject, not on Entity. Keep the
+    // direct Entity path honest until an internal runtime sample confirms it.
+    actor.attackId = 0;
+
+    std::uintptr_t weapon = 0;
+    if (safe::ReadPointer(entity + offsets::EntityCurrentWeapon, weapon)) {
+        std::uintptr_t currentWeapon = 0;
+        std::uint32_t weaponRaw = 0;
+        if (safe::ReadPointer(weapon + offsets::WeaponCurrent, currentWeapon) &&
+            safe::Read(currentWeapon + offsets::WeaponId, weaponRaw)) {
+            actor.weaponTypeId = NormalizeWeapon(weaponRaw);
+            actor.weaponKnown = WeaponName(actor.weaponTypeId) != nullptr;
+        }
+    }
+
+    if (!std::isfinite(actor.damage) || actor.damage < 0.0 || actor.damage > 1000.0) return false;
+    actor.valid = true;
+    return true;
+}
+
+bool EntityReader::TryVector(EntityListSnapshot& snapshot, std::uintptr_t header,
+                             std::uint32_t count, std::uintptr_t entries,
+                             const char* layout) const {
+    header = safe::UntagAtom(header);
+    if (!safe::IsLikelyPointer(header) || !safe::IsLikelyPointer(entries) ||
+        count == 0 || count > offsets::MaxEntities) return false;
+
+    std::vector<std::uintptr_t> found;
+    std::uint32_t rejected = 0;
+    std::uintptr_t firstRaw = 0;
+    std::uintptr_t firstEntity = 0;
+    found.reserve(count);
+
+    for (std::uint32_t i = 0; i < count; ++i) {
+        std::uintptr_t raw = 0;
+        if (!safe::Read(entries + static_cast<std::uintptr_t>(i) * 8, raw)) {
+            ++rejected;
+            continue;
+        }
+        if (!firstRaw) firstRaw = raw;
+        const std::uintptr_t entity = safe::UntagAtom(raw);
+        if (!safe::IsLikelyPointer(entity)) {
+            ++rejected;
+            continue;
+        }
+        if (!firstEntity) firstEntity = entity;
+        Actor actor;
+        if (!ReadActor(entity, actor)) {
+            ++rejected;
+            continue;
+        }
+        if (!HasEntity(found, entity)) found.push_back(entity);
+    }
+
+    if (found.empty() || found.size() <= snapshot.entities.size()) {
+        if (snapshot.count == 0 || found.size() > snapshot.validEntries) {
+            snapshot.header = header;
+            snapshot.entries = entries;
+            snapshot.firstRawAtom = firstRaw;
+            snapshot.firstEntity = firstEntity;
+            snapshot.count = count;
+            snapshot.scanned = count;
+            snapshot.validEntries = static_cast<std::uint32_t>(found.size());
+            snapshot.rejectedEntries = rejected;
+            snapshot.layout = layout;
+        }
+        return false;
+    }
+
+    snapshot.entities = std::move(found);
+    snapshot.header = header;
+    snapshot.entries = entries;
+    snapshot.firstRawAtom = firstRaw;
+    snapshot.firstEntity = firstEntity;
+    snapshot.count = count;
+    snapshot.scanned = count;
+    snapshot.validEntries = static_cast<std::uint32_t>(snapshot.entities.size());
+    snapshot.rejectedEntries = rejected;
+    snapshot.layout = layout;
+    return true;
+}
+
+void EntityReader::TryHeader(EntityListSnapshot& snapshot, std::uintptr_t header) const {
+    header = safe::UntagAtom(header);
+    if (!safe::IsLikelyPointer(header)) return;
+
+    std::uint32_t count0 = 0;
+    if (safe::Read(header + offsets::HeaderCount0, count0)) {
+        TryVector(snapshot, header, count0, header + offsets::HeaderData0,
+                  "inline+0x10/count+0x08");
+    }
+
+    std::uint32_t count1 = 0;
+    if (safe::Read(header + offsets::HeaderCount1, count1)) {
+        TryVector(snapshot, header, count1, header + offsets::HeaderData1,
+                  "inline+0x18/count+0x10");
+    }
+
+    std::uintptr_t data = 0;
+    if (safe::ReadPointer(header, data) && count0 != 0) {
+        TryVector(snapshot, header, count0, data,
+                  "indirect/count+0x08");
+    }
+
+    std::uintptr_t vectorData = 0;
+    std::uint32_t vectorLength = 0;
+    if (safe::Read(header + offsets::VectorData, vectorData) &&
+        safe::Read(header + offsets::VectorLength, vectorLength)) {
+        vectorData = safe::UntagAtom(vectorData);
+        if (safe::IsLikelyPointer(vectorData)) {
+            TryVector(snapshot, header, vectorLength, vectorData,
+                      "vector-object data+0x38/length+0x48");
+            TryVector(snapshot, header, vectorLength,
+                      vectorData + offsets::AtomDataOffset,
+                      "vector-object data+0x38+0x10/length+0x48");
+        }
+        TryVector(snapshot, header, vectorLength,
+                  header + offsets::AtomDataOffset,
+                  "header+0x10/length+0x48");
+    }
+}
+
+void EntityReader::TryManagerLocal(EntityListSnapshot& snapshot,
+                                    std::uintptr_t manager) const {
+    manager = safe::UntagAtom(manager);
+    if (!safe::IsLikelyPointer(manager)) return;
+    std::uintptr_t local = 0;
+    if (!safe::ReadPointer(manager + offsets::ManagerLocalEntity, local)) return;
+    Actor actor;
+    if (ReadActor(local, actor)) snapshot.localEntity = local;
+}
+
+RuntimeSnapshot EntityReader::Read() const {
+    RuntimeSnapshot runtime;
+    EntityListSnapshot& snapshot = runtime.entityList;
+    snapshot.status = "air-module-missing";
+    snapshot.airBase = reinterpret_cast<std::uintptr_t>(GetModuleHandleA("Adobe AIR.dll"));
+    if (!snapshot.airBase) return runtime;
+
+    snapshot.staticRoot = snapshot.airBase + offsets::StaticRootRva;
+    std::uintptr_t rootRaw = 0;
+    if (!safe::Read(snapshot.staticRoot, rootRaw)) {
+        snapshot.status = "root-read-failed";
+        return runtime;
+    }
+    snapshot.rootRawAtom = rootRaw;
+    std::uintptr_t address = safe::UntagAtom(rootRaw);
+    if (!safe::IsLikelyPointer(address)) {
+        snapshot.status = "root-null-or-not-pointer";
+        return runtime;
+    }
+
+    for (std::size_t i = 0; i + 1 < offsets::StaticChain.size(); ++i) {
+        std::uintptr_t raw = 0;
+        if (!safe::Read(address + offsets::StaticChain[i], raw)) {
+            snapshot.chainFailedAt = static_cast<int>(i);
+            snapshot.status = "pointer-chain-read-failed";
+            return runtime;
+        }
+        address = safe::UntagAtom(raw);
+        if (!safe::IsLikelyPointer(address)) {
+            snapshot.chainFailedAt = static_cast<int>(i);
+            snapshot.status = "pointer-chain-value-invalid";
+            return runtime;
+        }
+    }
+
+    const std::uintptr_t chainFinal = address + offsets::StaticChain.back();
+    snapshot.chainOwner = address;
+    snapshot.chainFinal = chainFinal;
+
+    TryManagerLocal(snapshot, address);
+    TryManagerLocal(snapshot, chainFinal);
+
+    TryHeader(snapshot, chainFinal);
+    std::uintptr_t candidate = 0;
+    if (safe::Read(chainFinal, candidate)) TryHeader(snapshot, candidate);
+    if (safe::Read(chainFinal + offsets::ManagerEntityVector, candidate)) TryHeader(snapshot, candidate);
+    if (safe::Read(chainFinal + offsets::ManagerLocalEntity, candidate)) TryHeader(snapshot, candidate);
+    TryHeader(snapshot, chainFinal + offsets::ManagerEntityVector);
+
+    if (snapshot.entities.empty()) {
+        snapshot.status = snapshot.count != 0
+            ? "vector-candidate-no-valid-entity"
+            : "chain-resolved-no-vector";
+        return runtime;
+    }
+
+    snapshot.status = "entity-list-valid";
+    runtime.actors.reserve(snapshot.entities.size());
+    for (const auto entity : snapshot.entities) {
+        Actor actor;
+        if (ReadActor(entity, actor)) runtime.actors.push_back(actor);
+    }
+
+    Actor local;
+    int localMatches = 0;
+    if (snapshot.localEntity) {
+        for (const Actor& actor : runtime.actors) {
+            if (actor.entity == snapshot.localEntity) {
+                local = actor;
+                ++localMatches;
+            }
+        }
+    }
+    if (localMatches != 1 || !local.hasLegend) {
+        local = {};
+        localMatches = 0;
+        for (const Actor& actor : runtime.actors) {
+            if (IsLocalMarker(actor.localMarker) && actor.hasLegend) {
+                local = actor;
+                ++localMatches;
+            }
+        }
+    }
+    if (localMatches == 1 && local.valid && local.hasLegend) {
+        runtime.you = local;
+        runtime.haveYou = true;
+    }
+
+    if (runtime.haveYou) {
+        double bestDistance = std::numeric_limits<double>::max();
+        for (const Actor& actor : runtime.actors) {
+            if (actor.entity == runtime.you.entity || !IsConfirmedOpponent(actor)) continue;
+            const double dx = actor.position.x - runtime.you.position.x;
+            const double dy = actor.position.y - runtime.you.position.y;
+            const double distance = dx * dx + dy * dy;
+            if (distance < bestDistance) {
+                bestDistance = distance;
+                runtime.enemy = actor;
+                runtime.haveEnemy = true;
+            }
+        }
+    }
+
+    runtime.runtimeConfirmed = runtime.haveYou && runtime.haveEnemy &&
+                               snapshot.status == "entity-list-valid" &&
+                               runtime.you.valid && runtime.enemy.valid &&
+                               IsWorldPosition(runtime.you.position) &&
+                               IsWorldPosition(runtime.enemy.position);
+    return runtime;
+}
+
+}  // namespace xpe::internal

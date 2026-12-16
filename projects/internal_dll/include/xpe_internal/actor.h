@@ -1,0 +1,116 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace xpe::internal {
+
+struct Vec2 {
+    double x = 0.0;
+    double y = 0.0;
+};
+
+struct Actor {
+    std::uintptr_t entity = 0;
+    bool valid = false;
+    Vec2 position{};
+    std::uint8_t attacking = 0;
+    bool attackingKnown = false;
+    // The direct Entity path intentionally keeps this zero until PowerID is
+    // read from the separately confirmed PhysObject source.
+    int attackId = 0;
+    bool attackIdKnown = false;
+    int attackFrame = 0;
+    bool attackFrameKnown = false;
+    int hitstun = 0;
+    bool hitstunKnown = false;
+    int weaponTypeId = 0;
+    bool weaponKnown = false;
+    int facing = 0;
+    bool facingKnown = false;
+    int airborne = 0;
+    bool airborneKnown = false;
+    int dashing = 0;
+    bool dashingKnown = false;
+    int stun = 0;
+    bool stunKnown = false;
+    int dead = 0;
+    bool deadKnown = false;
+    int edgeState = 0;
+    bool edgeStateKnown = false;
+    int stocks = 0;
+    bool stocksKnown = false;
+    int recoveryOptions = 0;
+    bool recoveryOptionsKnown = false;
+    int jumpsRemaining = 0;
+    bool jumpsRemainingKnown = false;
+    int dodgeAvailable = 0;
+    bool dodgeAvailableKnown = false;
+    int knockedBack = 0;
+    bool knockedBackKnown = false;
+    int localMarker = 0;
+    bool localMarkerKnown = false;
+    int legendId = 0;
+    bool hasLegend = false;
+    double damage = 0.0;
+    bool damageKnown = false;
+};
+
+struct EntityListSnapshot {
+    std::vector<std::uintptr_t> entities;
+    std::uintptr_t airBase = 0;
+    std::uintptr_t staticRoot = 0;
+    std::uintptr_t rootRawAtom = 0;
+    std::uintptr_t chainOwner = 0;
+    std::uintptr_t chainFinal = 0;
+    std::uintptr_t localEntity = 0;
+    std::uintptr_t header = 0;
+    std::uintptr_t entries = 0;
+    std::uintptr_t firstRawAtom = 0;
+    std::uintptr_t firstEntity = 0;
+    std::uint32_t count = 0;
+    std::uint32_t scanned = 0;
+    std::uint32_t validEntries = 0;
+    std::uint32_t rejectedEntries = 0;
+    int chainFailedAt = -1;
+    std::string layout = "none";
+    std::string status = "not-run";
+};
+
+struct RuntimeSnapshot {
+    EntityListSnapshot entityList{};
+    std::vector<Actor> actors;
+    Actor you{};
+    Actor enemy{};
+    bool haveYou = false;
+    bool haveEnemy = false;
+    bool runtimeConfirmed = false;
+    bool gameFocused = false;
+    bool processSafe = false;
+    // No camera transform has been validated yet. ESP remains diagnostic-only
+    // until a runtime camera sample is proven; no heuristic boxes are drawn.
+    bool cameraValid = false;
+    std::string cameraStatus = "camera-runtime-not-confirmed";
+    // Stage bounds/ledge geometry are a separate runtime contract. They are
+    // false until a future internal probe validates them.
+    bool stageGeometryValid = false;
+    std::string stageStatus = "stage-geometry-not-confirmed";
+    std::uint64_t sequence = 0;
+    std::uint64_t timestampMs = 0;
+};
+
+enum class DecisionKind {
+    Disabled,
+    WaitingForRuntime,
+    WaitingForLocalPlayer,
+    WaitingForOpponent,
+    SafeHold,
+    WaitingForWeapon,
+    ObserveOnly,
+    Recover,
+    Dodge,
+    Attack,
+};
+
+}  // namespace xpe::internal
