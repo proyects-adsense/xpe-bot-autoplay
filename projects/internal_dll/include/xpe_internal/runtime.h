@@ -4,6 +4,7 @@
 #include "diagnostics.h"
 #include "decision_engine.h"
 #include "entity_reader.h"
+#include "input_emitter.h"
 #include "input_guard.h"
 #include "neon_panel.h"
 
@@ -30,6 +31,9 @@ public:
     bool ShouldSelfUnload() const noexcept;
     void SetBotEnabled(bool enabled) noexcept;
 
+    void SetKeyBindings(const KeyBindings& bindings) noexcept;
+    KeyBindings GetKeyBindings() const noexcept;
+
 private:
     void ReaderLoop();
     void PanelLoop();
@@ -53,6 +57,8 @@ private:
     EntityReader reader_{};
     DecisionEngine decisionEngine_{};
     InputGuard inputGuard_{};
+    InputEmitter inputEmitter_{};
+    KeyBindings keyBindings_{};
     Diagnostics diagnostics_{};
     NeonPanel panel_{};
 };
