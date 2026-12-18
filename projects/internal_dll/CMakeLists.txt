@@ -17,6 +17,7 @@ add_library(xpe_internal SHARED
     src/counter_engine.cpp
     src/combat_engine.cpp
     src/decision_engine.cpp
+    src/prediction_engine.cpp
     src/input_guard.cpp
     src/input_emitter.cpp
     src/diagnostics.cpp
