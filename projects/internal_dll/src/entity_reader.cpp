@@ -14,10 +14,9 @@
 namespace xpe::internal {
 namespace {
 
-// ---- Drift detection counters ----
 std::atomic<int> g_chainFails{0};
 std::atomic<int> g_readFails{0};
-constexpr int kDriftThreshold = 60;  // ~1s at 60fps
+constexpr int kDriftThreshold = 60;
 
 bool IsWorldPosition(const Vec2& position) noexcept {
     return std::isfinite(position.x) && std::isfinite(position.y) &&
@@ -151,7 +150,6 @@ bool EntityReader::ReadActor(std::uintptr_t entity, Actor& actor) const {
     actor.damageKnown = true;
     actor.localMarkerKnown = true;
 
-    // ---- Optional fields (safe, silently skipped if unreadable) ----
     int optional = 0;
     if (ReadBoundedInt(entity + offsets::EntityAirborne, 0, 1, optional)) {
         actor.airborne = optional; actor.airborneKnown = true;
@@ -194,28 +192,37 @@ bool EntityReader::ReadActor(std::uintptr_t entity, Actor& actor) const {
     }
 
     // ========================================================================
-    //  COMBAT FIELDS — guarded by offsets being set (non-zero)
+    //  COMBAT — PowerID chain (Entity -> PowerHandler -> ActivePower -> PowerType)
     // ========================================================================
-    //
-    // Each block is compile-time dead code when the offset is 0x000 (default
-    // placeholder). When you fill in the real offsets, each block activates
-    // automatically. Zero runtime cost when disabled.
-
-    // ---- attackId: Entity → PhysObject → PowerID (2-level pointer chain) ----
-    if (offsets::EntityPhysObject != 0x000 && offsets::PhysObjectPowerID != 0x000) {
-        std::uintptr_t physObject = 0;
-        if (safe::ReadPointer(entity + offsets::EntityPhysObject, physObject)) {
-            std::uint32_t powerId = 0;
-            if (safe::Read(physObject + offsets::PhysObjectPowerID, powerId) &&
-                powerId > 0 && powerId < 5000) {
-                actor.attackId = static_cast<int>(powerId);
-                actor.attackIdKnown = true;
+    if constexpr (offsets::EntityPowerHandler != 0x000 &&
+                  offsets::PowerHandlerActivePower != 0x000 &&
+                  offsets::ActivePowerType != 0x000) {
+        std::uintptr_t powerHandler = 0;
+        if (safe::ReadPointer(entity + offsets::EntityPowerHandler, powerHandler)) {
+            std::uintptr_t activePower = 0;
+            if (safe::ReadPointer(powerHandler + offsets::PowerHandlerActivePower, activePower)) {
+                std::uint32_t powerType = 0;
+                if (safe::Read(activePower + offsets::ActivePowerType, powerType) &&
+                    powerType > 0 && powerType < 5000) {
+                    actor.attackId = static_cast<int>(powerType);
+                    actor.attackIdKnown = true;
+                }
+                if constexpr (offsets::ActivePowerStartFrame != 0x000) {
+                    int frame = 0;
+                    if (safe::Read(activePower + offsets::ActivePowerStartFrame, frame) &&
+                        frame >= 0 && frame <= 100) {
+                        actor.attackFrame = frame;
+                        actor.attackFrameKnown = true;
+                    }
+                }
             }
         }
     }
 
-    // ---- attackFrame: direct int field ----
-    if (offsets::EntityAttackFrame != 0x000) {
+    // ========================================================================
+    //  EntityLayout — timers y contadores exactos (pendientes de OFFSETS.md)
+    // ========================================================================
+    if constexpr (offsets::EntityAttackFrame != 0x000) {
         int frame = 0;
         if (safe::Read(entity + offsets::EntityAttackFrame, frame) &&
             frame >= 0 && frame <= 100) {
@@ -224,8 +231,7 @@ bool EntityReader::ReadActor(std::uintptr_t entity, Actor& actor) const {
         }
     }
 
-    // ---- hitstun: direct int field (may differ from stun) ----
-    if (offsets::EntityHitstun != 0x000) {
+    if constexpr (offsets::EntityHitstun != 0x000) {
         int hitstun = 0;
         if (safe::Read(entity + offsets::EntityHitstun, hitstun) &&
             hitstun >= 0 && hitstun <= 500) {
@@ -234,8 +240,7 @@ bool EntityReader::ReadActor(std::uintptr_t entity, Actor& actor) const {
         }
     }
 
-    // ---- dodgeAvailable: direct int field (>0 = usable) ----
-    if (offsets::EntityDodgeAvailable != 0x000) {
+    if constexpr (offsets::EntityDodgeAvailable != 0x000) {
         int dodgeAvail = 0;
         if (safe::Read(entity + offsets::EntityDodgeAvailable, dodgeAvail) &&
             dodgeAvail >= 0 && dodgeAvail <= 100) {
@@ -244,8 +249,7 @@ bool EntityReader::ReadActor(std::uintptr_t entity, Actor& actor) const {
         }
     }
 
-    // ---- jumpsRemaining: direct int field ----
-    if (offsets::EntityJumpsRemaining != 0x000) {
+    if constexpr (offsets::EntityJumpsRemaining != 0x000) {
         int jumps = 0;
         if (safe::Read(entity + offsets::EntityJumpsRemaining, jumps) &&
             jumps >= 0 && jumps <= 10) {
@@ -254,7 +258,44 @@ bool EntityReader::ReadActor(std::uintptr_t entity, Actor& actor) const {
         }
     }
 
-    // ---- Weapon chain ----
+    if constexpr (offsets::EntityDodgeLockTimer != 0x000) {
+        int lock = 0;
+        if (safe::Read(entity + offsets::EntityDodgeLockTimer, lock) &&
+            lock >= 0 && lock <= 300) {
+            actor.dodgeLockTimer = lock;
+            actor.dodgeLockKnown = true;
+        }
+    }
+
+    // ========================================================================
+    //  InputController — predicción de intenciones (avanzado)
+    // ========================================================================
+    if constexpr (offsets::InputControllerPointer != 0x000 &&
+                  offsets::InputControllerMaskDown != 0x000) {
+        std::uintptr_t inputCtrl = 0;
+        if (safe::ReadPointer(entity + offsets::InputControllerPointer, inputCtrl)) {
+            std::uint32_t downMask = 0;
+            if (safe::Read(inputCtrl + offsets::InputControllerMaskDown, downMask)) {
+                actor.input.committedMask = downMask;
+                actor.input.hasIntent = (downMask != 0);
+                // Urgencia: cuántas teclas están pulsadas
+                int bitCount = 0;
+                std::uint32_t tmp = downMask;
+                while (tmp) { bitCount += (tmp & 1); tmp >>= 1; }
+                actor.input.urgency = std::min(1.0f, bitCount / 4.0f);
+            }
+            if constexpr (offsets::InputControllerMaskAction != 0x000) {
+                std::uint32_t actionMask = 0;
+                if (safe::Read(inputCtrl + offsets::InputControllerMaskAction, actionMask)) {
+                    actor.input.cookedMask = actionMask;
+                }
+            }
+        }
+    }
+
+    // ========================================================================
+    //  Weapon chain
+    // ========================================================================
     std::uintptr_t weapon = 0;
     if (safe::ReadPointer(entity + offsets::EntityCurrentWeapon, weapon)) {
         std::uintptr_t currentWeapon = 0;
