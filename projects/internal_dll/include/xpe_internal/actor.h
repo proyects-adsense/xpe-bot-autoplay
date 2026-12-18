@@ -11,6 +11,14 @@ struct Vec2 {
     double y = 0.0;
 };
 
+// Intención cruda del enemigo leída desde InputController
+struct InputIntent {
+    bool hasIntent = false;
+    std::uint32_t committedMask = 0;  // teclas pulsadas este frame
+    std::uint32_t cookedMask = 0;     // acciones cocinadas (buffer)
+    float urgency = 0.0f;             // 0..1 — qué tan cerca está de atacar
+};
+
 struct Actor {
     std::uintptr_t entity = 0;
     bool valid = false;
@@ -45,6 +53,8 @@ struct Actor {
     bool jumpsRemainingKnown = false;
     int dodgeAvailable = 0;
     bool dodgeAvailableKnown = false;
+    int dodgeLockTimer = 0;
+    bool dodgeLockKnown = false;
     int knockedBack = 0;
     bool knockedBackKnown = false;
     int localMarker = 0;
@@ -53,6 +63,9 @@ struct Actor {
     bool hasLegend = false;
     double damage = 0.0;
     bool damageKnown = false;
+
+    // --- Predicción avanzada ---
+    InputIntent input{};
 };
 
 struct EntityListSnapshot {
@@ -76,7 +89,6 @@ struct EntityListSnapshot {
     std::string status = "not-run";
 };
 
-// Schema status for the UI Settings/Offsets panel
 struct SchemaStatus {
     bool resolved = false;
     bool verified = false;
@@ -105,7 +117,6 @@ struct RuntimeSnapshot {
     bool stageGeometryValid = false;
     std::string stageStatus = "stage-geometry-not-confirmed";
 
-    // Schema + drift detection
     SchemaStatus schema{};
     bool offsetsDriftDetected = false;
     bool staticRootLikelyStale = false;
