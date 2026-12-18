@@ -84,7 +84,6 @@ void CombatEngine::UpdateMemory(const RuntimeSnapshot& snapshot) const {
     const auto now = static_cast<std::uint64_t>(GetTickCount64());
     auto& m = memory_;
 
-    // ---- Runtime gap tracking (new match detection) ----
     if (!snapshot.runtimeConfirmed) {
         if (m.wasRuntimeValid) m.invalidSinceMs = now;
         m.wasRuntimeValid = false;
@@ -107,7 +106,6 @@ void CombatEngine::UpdateMemory(const RuntimeSnapshot& snapshot) const {
         m.wasRuntimeValid = true;
     }
 
-    // ---- Stock changes ----
     if (snapshot.haveYou && snapshot.you.stocksKnown &&
         snapshot.haveEnemy && snapshot.enemy.stocksKnown) {
         if (snapshot.you.stocks < m.lastOurStocks) ++m.ourDeaths;
@@ -116,7 +114,6 @@ void CombatEngine::UpdateMemory(const RuntimeSnapshot& snapshot) const {
         m.lastEnemyStocks = snapshot.enemy.stocks;
     }
 
-    // ---- Opponent attack frequency (debounced rising edge) ----
     if (snapshot.enemy.attackingKnown && snapshot.enemy.attacking) {
         if (now - m.lastOpponentAttackMs > kAttackEdgeDebounceMs) {
             ++m.opponentAttacks;
@@ -125,7 +122,6 @@ void CombatEngine::UpdateMemory(const RuntimeSnapshot& snapshot) const {
         }
     }
 
-    // ---- Opponent dodge frequency (dashing as proxy) ----
     if (snapshot.enemy.dashingKnown && snapshot.enemy.dashing > 0) {
         if (now - m.lastOpponentDodgeMs > kDodgeDebounceMs) {
             ++m.opponentDodges;
@@ -133,7 +129,6 @@ void CombatEngine::UpdateMemory(const RuntimeSnapshot& snapshot) const {
         }
     }
 
-    // ---- Opponent jump tracking (debounced) ----
     if (snapshot.enemy.airborneKnown && snapshot.enemy.airborne > 0) {
         if (now - m.lastOpponentJumpMs > kJumpDebounceMs) {
             ++m.opponentJumps;
@@ -141,7 +136,6 @@ void CombatEngine::UpdateMemory(const RuntimeSnapshot& snapshot) const {
         }
     }
 
-    // ---- Distance statistics ----
     if (snapshot.haveYou && snapshot.haveEnemy) {
         const double d = Distance(snapshot.you.position, snapshot.enemy.position);
         const double count = static_cast<double>(m.framesTracked + 1);
@@ -150,13 +144,11 @@ void CombatEngine::UpdateMemory(const RuntimeSnapshot& snapshot) const {
         m.maxDistance = (std::max)(m.maxDistance, d);
     }
 
-    // ---- Rolling window decay ----
     if (now - m.windowStartMs > kRollingWindowMs) {
         m.recentAttacksWindow = 0;
         m.windowStartMs = now;
     }
 
-    // ---- Enemy stun timestamp (for combo context) ----
     if (snapshot.enemy.stunKnown && snapshot.enemy.stun > 0) {
         m.lastEnemyStunMs = now;
     }
@@ -166,7 +158,7 @@ void CombatEngine::UpdateMemory(const RuntimeSnapshot& snapshot) const {
 }
 
 // ============================================================================
-//  Adaptive aggression computation (10 factors, weighted)
+//  Adaptive aggression computation (10 factors)
 // ============================================================================
 
 float CombatEngine::ComputeAggression(const RuntimeSnapshot& snapshot,
@@ -174,14 +166,12 @@ float CombatEngine::ComputeAggression(const RuntimeSnapshot& snapshot,
     const auto& m = memory_;
     float a = 0.5f;
 
-    // 1) Stock differential — behind: aggressive, ahead: defensive
     if (snapshot.haveYou && snapshot.you.stocksKnown &&
         snapshot.haveEnemy && snapshot.enemy.stocksKnown) {
         const int diff = snapshot.enemy.stocks - snapshot.you.stocks;
         a += diff * 0.15f;
     }
 
-    // 2) Enemy damage — kill-percent pressure
     if (snapshot.haveEnemy && snapshot.enemy.damageKnown) {
         if (snapshot.enemy.damage > 120.0)      a += 0.30f;
         else if (snapshot.enemy.damage > 100.0) a += 0.25f;
@@ -189,7 +179,6 @@ float CombatEngine::ComputeAggression(const RuntimeSnapshot& snapshot,
         else if (snapshot.enemy.damage > 50.0)  a += 0.08f;
     }
 
-    // 3) Own damage — we're hurt: cautious
     if (snapshot.haveYou && snapshot.you.damageKnown) {
         if (snapshot.you.damage > 120.0)        a -= 0.25f;
         else if (snapshot.you.damage > 100.0)   a -= 0.20f;
@@ -197,7 +186,6 @@ float CombatEngine::ComputeAggression(const RuntimeSnapshot& snapshot,
         else if (snapshot.you.damage > 50.0)    a -= 0.05f;
     }
 
-    // 4) Opponent attack rate (attacks/sec) — spam → cautious, passive → push
     if (m.framesTracked > 60) {
         const float attackRate = static_cast<float>(m.opponentAttacks) /
                                  (static_cast<float>(m.framesTracked) / 60.0f);
@@ -207,31 +195,24 @@ float CombatEngine::ComputeAggression(const RuntimeSnapshot& snapshot,
         else if (attackRate < 0.4f) a += 0.15f;
     }
 
-    // 5) Opponent dodge frequency — evasive → pressure more
     if (m.framesTracked > 120) {
         const float dodgeRate = static_cast<float>(m.opponentDodges) /
                                 (static_cast<float>(m.framesTracked) / 60.0f);
         if (dodgeRate > 1.5f) a += 0.10f;
     }
 
-    // 6) Spacing preference — opponent keeps distance: chase more
     if (m.framesTracked > 120) {
         if (m.averageDistance > 400.0)      a += 0.12f;
         else if (m.averageDistance < 120.0) a -= 0.05f;
     }
 
-    // 7) Deaths — we're losing: aggressive to catch up
     if (m.ourDeaths > m.enemyDeaths) a += 0.15f;
     if (m.enemyDeaths > m.ourDeaths) a -= 0.10f;
 
-    // 8) Recent attack burst — spammer detected
     if (m.recentAttacksWindow >= 8) a -= 0.15f;
     else if (m.recentAttacksWindow <= 1 && m.framesTracked > 300) a += 0.10f;
 
-    // 9) Anti-pattern variance knob from config
     a += (config.antiPattern / 100.0f - 0.5f) * 0.25f;
-
-    // 10) Reaction probability knob
     a += (config.reactionProbability / 100.0f - 0.5f) * 0.10f;
 
     a = std::clamp(a, 0.0f, 1.0f);
@@ -240,28 +221,24 @@ float CombatEngine::ComputeAggression(const RuntimeSnapshot& snapshot,
 }
 
 // ============================================================================
-//  Positional attack selection (heuristic based on distance + states)
+//  Positional attack selection
 // ============================================================================
 
 CombatAction CombatEngine::ChoosePositionalAttack(const RuntimeSnapshot& snapshot) const {
     if (!snapshot.haveYou || !snapshot.haveEnemy) return CombatAction::Hold;
     const double dist = Distance(snapshot.you.position, snapshot.enemy.position);
 
-    // Enemy airborne close → aerial attack
     if (snapshot.enemy.airborneKnown && snapshot.enemy.airborne > 0 &&
         dist < kCloseRange) {
         return CombatAction::AttackAerial;
     }
-    // Enemy at kill percent → heavy
     if (snapshot.enemy.damageKnown && snapshot.enemy.damage > 100.0 &&
         dist < kCloseRange) {
         return CombatAction::AttackHeavy;
     }
-    // Close and neutral → light (fast, safe)
     if (dist < kCloseRange) {
         return CombatAction::AttackLight;
     }
-    // Mid range → approach or special (weapon dependent)
     if (dist < kMidRange) {
         return CombatAction::AttackSpecial;
     }
@@ -269,7 +246,7 @@ CombatAction CombatEngine::ChoosePositionalAttack(const RuntimeSnapshot& snapsho
 }
 
 // ============================================================================
-//  Priority resolvers per playstyle
+//  Priority resolvers (con PredictionEngine integrado)
 // ============================================================================
 
 CombatAction CombatEngine::PriorityPassive(const CombatReport& report,
@@ -278,11 +255,11 @@ CombatAction CombatEngine::PriorityPassive(const CombatReport& report,
     if (report.offstage.eligible && report.offstage.recoveryNeeded) {
         return CombatAction::Recover;
     }
-    // 2) Safe edge guard — don't over-commit
+    // 2) Safe edge guard
     if (report.offstage.eligible && report.offstage.edgeGuardOpportunity) {
         return CombatAction::EdgeGuard;
     }
-    // 3) Only high-confidence punish windows
+    // 3) High-confidence punish windows
     if (report.counter.eligible && report.counter.punishWindow &&
         report.counter.score >= 0.75f) {
         return CombatAction::Punish;
@@ -302,15 +279,11 @@ CombatAction CombatEngine::PriorityPassive(const CombatReport& report,
         Distance(snapshot.you.position, snapshot.enemy.position) < kCloseRange) {
         return CombatAction::DodgeGround;
     }
-    // 7) Already mid-attack → hold. Prevents input spam (double-tap buffered
-    // attacks). The attack animation plays out; next frame re-evaluates.
+    // 7) Mid-attack: hold (avoid double-tap)
     if (snapshot.you.attackingKnown && snapshot.you.attacking) {
         return CombatAction::Hold;
     }
-    // 8) Damage farming — enemy is NOT attacking, we're free, in close range.
-    // Passive doesn't chase, but doesn't waste a free hit either.
-    // Uses ChoosePositionalAttack → AttackLight normally (fast/safe),
-    // AttackHeavy if enemy is at kill percent.
+    // 8) Damage farming — enemy idle + in range → farm
     if (snapshot.haveYou && snapshot.haveEnemy) {
         const bool enemyThreat =
             snapshot.enemy.attackingKnown && snapshot.enemy.attacking;
@@ -322,7 +295,6 @@ CombatAction CombatEngine::PriorityPassive(const CombatReport& report,
             }
         }
     }
-    // 9) Wait (never approach first)
     return CombatAction::Hold;
 }
 
@@ -332,11 +304,11 @@ CombatAction CombatEngine::PriorityAggressive(const CombatReport& report,
     if (report.offstage.eligible && report.offstage.recoveryNeeded) {
         return CombatAction::Recover;
     }
-    // 2) Take ANY combo (true or soft)
+    // 2) Any combo (true or soft)
     if (report.combo.eligible) {
         return CombatAction::ComboFollowup;
     }
-    // 3) Take ANY punish window
+    // 3) Any punish window
     if (report.counter.eligible && report.counter.punishWindow) {
         return CombatAction::Punish;
     }
@@ -348,7 +320,28 @@ CombatAction CombatEngine::PriorityAggressive(const CombatReport& report,
     if (report.mobility.eligible && report.mobility.gravityCancelEligible) {
         return CombatAction::GravityCancel;
     }
-    // 6) Always pressure if in range
+
+    // 6) PREDICTION — el enemigo va a atacar
+    if (currentPrediction_.enemyWillAttack && currentPrediction_.attackIsImminent) {
+        // Si el enemigo NO puede esquivar (stun o dodge lock): castigamos
+        if (currentPrediction_.enemyIsStunned ||
+            currentPrediction_.enemyIsInDodgeLock) {
+            if (snapshot.haveYou && snapshot.haveEnemy) {
+                const double dist = Distance(snapshot.you.position, snapshot.enemy.position);
+                if (dist < kCloseRange) return ChoosePositionalAttack(snapshot);
+            }
+        }
+        // Si el enemigo puede esquivar pero estamos fuera de su rango: presionar
+        // Si el enemigo puede esquivar y estamos en rango: dodge defensivo
+        if (snapshot.haveYou && snapshot.haveEnemy) {
+            const double dist = Distance(snapshot.you.position, snapshot.enemy.position);
+            if (dist < kCloseRange && currentPrediction_.enemyCanDodge) {
+                return CombatAction::DodgeGround;
+            }
+        }
+    }
+
+    // 7) Always pressure if in range
     if (snapshot.haveYou && snapshot.haveEnemy) {
         const double dist = Distance(snapshot.you.position, snapshot.enemy.position);
         if (dist < kCloseRange) {
@@ -379,7 +372,7 @@ CombatAction CombatEngine::PriorityBalanced(const CombatReport& report,
     if (report.mobility.eligible && report.mobility.gravityCancelEligible) {
         return CombatAction::GravityCancel;
     }
-    // 5) Edge guard (balanced — not always)
+    // 5) Edge guard
     if (report.offstage.eligible && report.offstage.edgeGuardOpportunity) {
         return CombatAction::EdgeGuard;
     }
@@ -388,15 +381,28 @@ CombatAction CombatEngine::PriorityBalanced(const CombatReport& report,
         report.combo.score >= 0.80f) {
         return CombatAction::ComboFollowup;
     }
-    // 7) Position-based pressure
+
+    // 7) PREDICTION — reacción a intención del enemigo
+    if (currentPrediction_.enemyWillAttack && currentPrediction_.attackIsImminent) {
+        if (!currentPrediction_.enemyCanDodge) {
+            // Enemigo comprometido, castigamos
+            if (snapshot.haveYou && snapshot.haveEnemy) {
+                const double dist = Distance(snapshot.you.position, snapshot.enemy.position);
+                if (dist < kCloseRange) return ChoosePositionalAttack(snapshot);
+            }
+        } else {
+            // Enemigo puede esquivar → nosotros esquivamos también
+            return CombatAction::DodgeGround;
+        }
+    }
+
+    // 8) Position-based pressure
     if (snapshot.haveYou && snapshot.haveEnemy) {
         const double dist = Distance(snapshot.you.position, snapshot.enemy.position);
-        // Threat → dodge
         if (snapshot.enemy.attackingKnown && snapshot.enemy.attacking &&
             dist < kCloseRange) {
             return CombatAction::DodgeGround;
         }
-        // Neutral → approach if not too far
         if (dist < kMidRange) {
             return ChoosePositionalAttack(snapshot);
         }
@@ -415,12 +421,12 @@ CombatAction CombatEngine::PriorityAdaptive(const CombatReport& report,
         ? Distance(snapshot.you.position, snapshot.enemy.position)
         : 1e9;
 
-    // 1) Survival — always
+    // 1) Survival
     if (report.offstage.eligible && report.offstage.recoveryNeeded) {
         return CombatAction::Recover;
     }
 
-    // 2) Punish window — threshold scales with aggression
+    // 2) Punish — threshold scales with aggression
     if (report.counter.eligible && report.counter.punishWindow) {
         const float thresh = 0.75f - 0.30f * t;
         if (report.counter.score >= thresh) {
@@ -428,7 +434,7 @@ CombatAction CombatEngine::PriorityAdaptive(const CombatReport& report,
         }
     }
 
-    // 3) Combo — true combo more permissive; soft combo needs aggression
+    // 3) Combo — true combo permissive, soft combo needs aggression
     if (report.combo.eligible) {
         const float thresh = report.combo.trueCombo
             ? (0.70f - 0.30f * t)
@@ -438,7 +444,7 @@ CombatAction CombatEngine::PriorityAdaptive(const CombatReport& report,
         }
     }
 
-    // 4) GC — neutral opportunity
+    // 4) GC
     if (report.mobility.eligible && report.mobility.gravityCancelEligible) {
         return CombatAction::GravityCancel;
     }
@@ -449,14 +455,30 @@ CombatAction CombatEngine::PriorityAdaptive(const CombatReport& report,
         return CombatAction::EdgeGuard;
     }
 
-    // 6) Pressure by aggression tier
+    // 6) PREDICTION — reacción adaptativa
+    if (currentPrediction_.enemyWillAttack && currentPrediction_.attackIsImminent) {
+        if (currentPrediction_.enemyIsStunned ||
+            currentPrediction_.enemyIsInDodgeLock) {
+            // Enemigo sin escape → castigar con agresión
+            if (dist < kCloseRange && t > 0.30f) {
+                return ChoosePositionalAttack(snapshot);
+            }
+        } else if (currentPrediction_.enemyCanDodge) {
+            // Enemigo puede esquivar → nosotros también (o pressure si somos muy agresivos)
+            if (t < 0.70f) {
+                return CombatAction::DodgeGround;
+            }
+        }
+    }
+
+    // 7) Pressure by aggression tier
     if (t > 0.60f && dist < kCloseRange) {
         return ChoosePositionalAttack(snapshot);
     }
     if (t > 0.40f && dist < kMidRange) {
         return CombatAction::Approach;
     }
-    // 7) Defensive retreat if enemy attacking close and we're passive
+    // 8) Defensive retreat
     if (t < 0.30f && snapshot.haveEnemy && snapshot.enemy.attackingKnown &&
         snapshot.enemy.attacking && dist < kCloseRange) {
         return CombatAction::DodgeGround;
@@ -472,27 +494,17 @@ CombatAction CombatEngine::PriorityAdaptive(const CombatReport& report,
 bool CombatEngine::CanEmitInput(const RuntimeSnapshot& snapshot,
                                 const UiConfig& config,
                                 const CombatReport& report) const {
-    // 1) User enabled automation
     if (!config.autoPlayEnabled) return false;
-
-    // 2) Runtime pair confirmed
     if (!report.runtimeValid) return false;
-
-    // 3) Schema integrity — fail-closed on drift/staleness
     if (snapshot.schema.stale) return false;
     if (snapshot.offsetsDriftDetected) return false;
     if (snapshot.staticRootLikelyStale) return false;
-
-    // 4) Must have an actual recommendation
     if (report.recommended == CombatAction::Hold) return false;
     if (report.recommended == CombatAction::Idle) return false;
-
-    // 5) Actor sanity — never emit if either actor is dead/unknown
     if (!snapshot.you.valid || !snapshot.enemy.valid) return false;
     if (snapshot.you.deadKnown && snapshot.you.dead > 0) return false;
     if (snapshot.enemy.deadKnown && snapshot.enemy.dead > 0) return false;
 
-    // 6) Score gate depends on action category
     const float aggression = (config.playstyle == Playstyle::Custom)
         ? memory_.cachedAggression : 0.5f;
     const auto profile = ProfileFor(config.playstyle, aggression);
@@ -503,10 +515,8 @@ bool CombatEngine::CanEmitInput(const RuntimeSnapshot& snapshot,
             !std::isfinite(snapshot.enemy.position.y)) return false;
     }
 
-    // 7) Per-action confirmation from specific sub-engine
     switch (report.recommended) {
         case CombatAction::ComboFollowup:
-            // Must have true-combo validation from ComboEngine
             if (!report.combo.eligible) return false;
             if (!report.combo.trueCombo) return false;
             if (!report.combo.tableValidated) return false;
@@ -539,8 +549,6 @@ bool CombatEngine::CanEmitInput(const RuntimeSnapshot& snapshot,
         case CombatAction::AttackSpecial:
         case CombatAction::AttackAerial:
         case CombatAction::PickupWeapon:
-            // These need positional/directional context only; already gated
-            // by runtime + schema above
             return true;
         case CombatAction::Hold:
         case CombatAction::Idle:
@@ -550,7 +558,7 @@ bool CombatEngine::CanEmitInput(const RuntimeSnapshot& snapshot,
 }
 
 // ============================================================================
-//  Attach score + reason from the chosen source
+//  Attach score + reason
 // ============================================================================
 
 void CombatEngine::AttachScoreAndReason(CombatReport& report,
@@ -637,14 +645,22 @@ CombatReport CombatEngine::Evaluate(const RuntimeSnapshot& snapshot,
     report.runtimeValid = RuntimeReady(snapshot);
     report.decisionFrame = snapshot.sequence;
 
-    // Memory tracking runs regardless of runtime validity (for match resets)
     UpdateMemory(snapshot);
 
-    // Sub-engines evaluate every frame — they internally fail-closed
+    // Sub-engines
     report.combo    = combo_.Evaluate(snapshot, config);
     report.counter  = counter_.Evaluate(snapshot, config);
     report.mobility = mobility_.Evaluate(snapshot, config);
     report.offstage = offstage_.Evaluate(snapshot, config);
+
+    // PREDICTION — evalúa intención del enemigo (1-2 frames antes del ataque)
+    if (snapshot.haveEnemy && snapshot.haveYou) {
+        currentPrediction_ = predictor_.Predict(
+            snapshot.enemy, snapshot.you,
+            static_cast<float>(snapshot.timestampMs));
+    } else {
+        currentPrediction_ = PredictionResult{};
+    }
 
     if (!config.autoPlayEnabled) {
         report.reason = "automation disabled";
@@ -660,7 +676,7 @@ CombatReport CombatEngine::Evaluate(const RuntimeSnapshot& snapshot,
         return report;
     }
 
-    // ---- Adaptive factor computation ----
+    // Adaptive factor
     const float aggression = ComputeAggression(snapshot, config);
     report.adaptiveMode = (config.playstyle == Playstyle::Custom);
     if (report.adaptiveMode) {
@@ -676,7 +692,7 @@ CombatReport CombatEngine::Evaluate(const RuntimeSnapshot& snapshot,
         report.adaptiveNote = buf;
     }
 
-    // ---- Priority resolution per playstyle ----
+    // Priority resolution
     switch (config.playstyle) {
         case Playstyle::Passive:
             report.recommended = PriorityPassive(report, snapshot);
@@ -687,15 +703,13 @@ CombatReport CombatEngine::Evaluate(const RuntimeSnapshot& snapshot,
         case Playstyle::Balanced:
             report.recommended = PriorityBalanced(report, snapshot);
             break;
-        case Playstyle::Custom:  // Adaptive
+        case Playstyle::Custom:
             report.recommended = PriorityAdaptive(report, snapshot, aggression);
             break;
     }
 
-    // ---- Attach score + reason from chosen sub-engine ----
     AttachScoreAndReason(report, snapshot);
 
-    // ---- Final input gate ----
     report.inputReady = CanEmitInput(snapshot, config, report);
     return report;
 }
