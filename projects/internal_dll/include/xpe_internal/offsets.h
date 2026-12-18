@@ -7,7 +7,7 @@
 namespace xpe::internal::offsets {
 
 // ============================================================================
-//  AIR runtime — from dumper
+//  AIR runtime
 // ============================================================================
 inline constexpr std::uintptr_t GCHeapSlotRva = 0x01218E08;
 inline constexpr std::uintptr_t StaticRootRva  = 0x01218FF0;
@@ -56,36 +56,27 @@ inline constexpr std::size_t    MaxEntities         = 128;
 
 // ============================================================================
 //  CRITICAL OFFSETS FOR COMBAT — FILL THESE TO ENABLE BOT PLAY
-//  ============================================================================
+// ============================================================================
 //
-//  These 6 offsets are currently 0x000 (placeholder = disabled). The
-//  entity_reader.cpp has compile-time guards `if (offset != 0)` so the
-//  bot runs in observe-only mode until you fill these in.
+//  Los offsets de PowerID ya están integrados desde el dumper:
+//    Entity -> PowerHandler -> ActivePower -> PowerType
 //
-//  Once you set them to real values, the bot automatically starts playing:
-//    - attackId, attackFrame, hitstun, dodgeAvailable, jumpsRemaining
-//      will be populated in each Actor
-//    - ComboEngine, CounterEngine, MobilityEngine, OffstageEngine will
-//      start producing eligible=true
-//    - InputEmitter will start emitting real keystrokes
-//
-//  WHERE TO GET THE VALUES:
-//    - EntityPhysObject      : pointer field inside Entity → PhysObject
-//    - PhysObjectPowerID     : uint32 field inside PhysObject = PowerID
-//    - EntityAttackFrame     : int field inside Entity (current attack frame)
-//    - EntityHitstun         : int field inside Entity (remaining hitstun)
-//    - EntityDodgeAvailable  : int field inside Entity (>0 = dodge usable)
-//    - EntityJumpsRemaining  : int field inside Entity (jumps left)
-//
-//  NOTE: offset 0x000 is reserved as "not set". None of these fields live at
-//  offset 0 in the runtime layout (they're mid-struct fields), so 0 is safe
-//  as a sentinel.
+//  Los offsets de EntityLayout (damage, stun, dodge, jumps) deben
+//  extraerse del archivo OFFSETS.md que genera el dumper para la build
+//  actual. Mientras estén en 0x000, el bot seguirá en modo observe-only.
 
-inline constexpr std::uintptr_t EntityPhysObject     = 0x000;  // TODO: fill
-inline constexpr std::uintptr_t PhysObjectPowerID    = 0x000;  // TODO: fill
-inline constexpr std::uintptr_t EntityAttackFrame    = 0x000;  // TODO: fill
-inline constexpr std::uintptr_t EntityHitstun        = 0x000;  // TODO: fill
-inline constexpr std::uintptr_t EntityDodgeAvailable = 0x000;  // TODO: fill
-inline constexpr std::uintptr_t EntityJumpsRemaining = 0x000;  // TODO: fill
+// --- PowerID chain (ya integrado) ---
+inline constexpr std::uintptr_t EntityPowerHandler       = 0x4C8;  // Entity -> PowerHandler
+inline constexpr std::uintptr_t PowerHandlerActivePower  = 0xE8;   // PowerHandler -> ActivePower
+inline constexpr std::uintptr_t ActivePowerType          = 0xE8;   // ActivePower -> PowerType (PowerID)
+inline constexpr std::uintptr_t ActivePowerStartFrame    = 0x74;   // frame de inicio
+inline constexpr std::uintptr_t ActivePowerEndFrame      = 0x7C;   // frame de fin
+inline constexpr std::uintptr_t ActivePowerCastIndex     = 0xB4;   // índice de cast
+
+// --- EntityLayout (pendientes de OFFSETS.md) ---
+inline constexpr std::uintptr_t EntityAttackFrame        = 0x000;  // TODO
+inline constexpr std::uintptr_t EntityHitstun            = 0x000;  // TODO (stunned_encoded)
+inline constexpr std::uintptr_t EntityDodgeAvailable     = 0x000;  // TODO (dodge_active_encoded)
+inline constexpr std::uintptr_t EntityJumpsRemaining     = 0x000;  // TODO (air_jumps_encoded)
 
 }  // namespace xpe::internal::offsets
