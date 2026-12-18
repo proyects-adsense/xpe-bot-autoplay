@@ -5,6 +5,7 @@
 #include "counter_engine.h"
 #include "mobility_engine.h"
 #include "offstage_engine.h"
+#include "prediction_engine.h"
 #include "ui_model.h"
 
 #include <cstdint>
@@ -16,7 +17,7 @@ public:
     CombatReport Evaluate(const RuntimeSnapshot& snapshot,
                           const UiConfig& config) const;
 
-    // Diagnostics read-only (para la UI / F3)
+    // Diagnostics read-only (UI / F3)
     void ResetMemory() const;
     float CurrentAggression() const;
     std::uint32_t OpponentAttackCount() const;
@@ -77,7 +78,9 @@ private:
     CounterEngine counter_{};
     MobilityEngine mobility_{};
     OffstageEngine offstage_{};
+    PredictionEngine predictor_{};
     mutable Memory memory_{};
+    mutable PredictionResult currentPrediction_{};
 };
 
 }  // namespace xpe::internal
