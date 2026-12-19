@@ -4,6 +4,7 @@
 #include "xpe_internal/safe_read.h"
 
 #include <Windows.h>
+#include <cstdio>
 #include <cstring>
 #include <string>
 #include <unordered_set>
@@ -12,7 +13,9 @@
 namespace xpe::internal::schema {
 namespace {
 
-// --- Layout offsets del runtime AIR (tomados del dumper) ---
+// ============================================================================
+//  AVM runtime offsets (from dumper)
+// ============================================================================
 namespace EngineOff {
     constexpr std::uintptr_t GCHeapCollectors = 0xA688;
     constexpr std::uintptr_t GCToAvmCore      = 0x870;
@@ -32,7 +35,7 @@ namespace AvmStringOff {
 }
 
 namespace TraitsOff {
-    constexpr std::uintptr_t ITraits  = 0x80;
+    constexpr std::uintptr_t ITraits   = 0x80;
     constexpr std::uintptr_t Namespace = 0x88;
     constexpr std::uintptr_t Name      = 0x90;
 }
@@ -52,10 +55,10 @@ namespace TraitsBindingsOff {
 }
 
 namespace MultinameHashtableOff {
-    constexpr std::uintptr_t Quads     = 0x08;
-    constexpr std::uintptr_t Size      = 0x10;
-    constexpr std::uintptr_t NumQuads  = 0x14;
-    constexpr std::uintptr_t QuadArray = 0x10;
+    constexpr std::uintptr_t Quads      = 0x08;
+    constexpr std::uintptr_t Size       = 0x10;
+    constexpr std::uintptr_t NumQuads   = 0x14;
+    constexpr std::uintptr_t QuadArray  = 0x10;
     constexpr std::uintptr_t QuadStride = 0x20;
 }
 
@@ -70,6 +73,9 @@ struct BasicListView {
 };
 static_assert(sizeof(BasicListView) == 0x20);
 
+// ============================================================================
+//  Safe memory helpers
+// ============================================================================
 bool ReadBytes(std::uintptr_t addr, void* out, std::size_t len) noexcept {
     if (!addr || !out || !len) return false;
     __try {
@@ -94,6 +100,9 @@ bool IsReadablePointer(std::uintptr_t address, std::size_t bytes = 1) noexcept {
     return bytes <= end - address;
 }
 
+// ============================================================================
+//  AVM string / namespace / traits readers
+// ============================================================================
 bool ResolveAvmString8Data(std::uintptr_t stringObject,
                            std::uintptr_t& resolvedData,
                            std::uint32_t depth = 0) {
@@ -220,14 +229,39 @@ bool GetGCListInfo(std::uintptr_t pool, std::uintptr_t listOffset,
     return IsReadablePointer(entries);
 }
 
-// --- almacén temporal por scan ---
+// ============================================================================
+//  Scan state
+// ============================================================================
+struct ClassOffsetData {
+    std::string qname;
+    std::vector<std::uintptr_t> offsets;
+};
+
 struct ScanState {
     std::unordered_set<std::uintptr_t> seenTraits;
     std::unordered_set<std::uintptr_t> seenPools;
+    std::vector<ClassOffsetData> classOffsets;
 };
 
+// ============================================================================
+//  Class target filter — solo procesa clases relevantes para el bot
+// ============================================================================
+bool IsTargetQName(const std::string& q) {
+    static const char* kTokens[] = {
+        "Entity", "DisplayCache", "PhysObject",
+        "GameManager", "Manager", "Hero", "Legend", "Weapon"
+    };
+    for (const char* t : kTokens) {
+        if (q.find(t) != std::string::npos) return true;
+    }
+    return false;
+}
+
+// ============================================================================
+//  Collect fields for one class, tracking runtime offsets
+// ============================================================================
 void CollectLiveMembers(std::uintptr_t traits, std::uintptr_t classTraits,
-                        const std::string& qname) {
+                        const std::string& qname, ScanState& state) {
     std::uintptr_t tb = 0;
     if (!ResolveCachedTraitsBindings(traits, tb) &&
         !(classTraits && classTraits != traits &&
@@ -237,6 +271,9 @@ void CollectLiveMembers(std::uintptr_t traits, std::uintptr_t classTraits,
     std::uintptr_t quadContainer = 0;
     std::uint32_t size = 0, numQuads = 0;
     if (!ReadBindingTableHeader(tb, quadContainer, size, numQuads)) return;
+
+    ClassOffsetData classData;
+    classData.qname = qname;
 
     const auto quads = quadContainer + MultinameHashtableOff::QuadArray;
     for (std::uint32_t i = 0; i < numQuads; ++i) {
@@ -250,7 +287,7 @@ void CollectLiveMembers(std::uintptr_t traits, std::uintptr_t classTraits,
 
         const unsigned kind = static_cast<unsigned>(bindingRaw & 7);
         const auto id = static_cast<std::uint32_t>(bindingRaw >> 3);
-        if (kind != 2 && kind != 3) continue;  // solo fields
+        if (kind != 2 && kind != 3) continue;  // fields only
 
         const auto slotInfo = tb + TraitsBindingsOff::SlotInfo0 +
             static_cast<std::uintptr_t>(id) * TraitsBindingsOff::SlotStride;
@@ -262,10 +299,19 @@ void CollectLiveMembers(std::uintptr_t traits, std::uintptr_t classTraits,
         fi.sst = static_cast<std::uint32_t>(offsetAndSst & 0xF);
         fi.runtimeOffset = (offsetAndSst >> 4) * 4;
         fi.bind = bindingRaw;
+
+        classData.offsets.push_back(fi.runtimeOffset);
         Cache::Instance().AddField(qname, name, fi);
+    }
+
+    if (!classData.offsets.empty()) {
+        state.classOffsets.push_back(std::move(classData));
     }
 }
 
+// ============================================================================
+//  Walk pools
+// ============================================================================
 void CollectPoolLive(std::uintptr_t core, std::uintptr_t pool, ScanState& state) {
     std::uintptr_t poolCore = 0;
     if (!safe::Read(pool + EngineOff::PoolCore, poolCore) || poolCore != core)
@@ -291,8 +337,10 @@ void CollectPoolLive(std::uintptr_t core, std::uintptr_t pool, ScanState& state)
         std::string qname;
         if (!ReadTraitsQualifiedName(instanceTraits, qname) || qname.empty())
             continue;
+        if (!IsTargetQName(qname)) continue;
+
         Cache::Instance().AddClass(qname);
-        CollectLiveMembers(instanceTraits, classTraits, qname);
+        CollectLiveMembers(instanceTraits, classTraits, qname, state);
     }
 }
 
@@ -333,42 +381,82 @@ void DumpAllCores(std::uintptr_t heap, ScanState& state) {
     }
 }
 
-// --- identificación de Entity por firma de offsets críticos ---
+// ============================================================================
+//  kCritical — offsets que el bot espera encontrar
+//  Actualizado a los offsets de build 8771a971 / 27349014 (offsets.h)
+// ============================================================================
 struct CriticalSig {
     const char* name;
     std::uintptr_t value;
 };
 
 constexpr CriticalSig kCritical[] = {
-    { "EntityFacing",        offsets::EntityFacing },
-    { "EntityDamage",        offsets::EntityDamage },
-    { "EntityDisplayCache",  offsets::EntityDisplayCache },
-    { "EntityAttacking",     offsets::EntityAttacking },
-    { "EntityAirborne",      offsets::EntityAirborne },
-    { "EntityDead",          offsets::EntityDead },
-    { "EntityStocks",        offsets::EntityStocks },
-    { "EntityLegend",        offsets::EntityLegend },
-    { "EntityCurrentWeapon", offsets::EntityCurrentWeapon },
-    { "EntityLocalMarker",   offsets::EntityLocalMarker },
-    { "EntityKnockedBack",   offsets::EntityKnockedBack },
+    { "EntityFacingLeftEncoded", offsets::EntityFacingLeftEncoded },
+    { "EntityDamage",            offsets::EntityDamage },
+    { "EntityPositionStore",     offsets::EntityPositionStore },
+    { "EntityPowerHandler",      offsets::EntityPowerHandler },
+    { "EntityAirborneEncoded",   offsets::EntityAirborneEncoded },
+    { "EntityStunnedEncoded",    offsets::EntityStunnedEncoded },
+    { "EntityLegend",            offsets::EntityLegend },
+    { "EntityTeamId",            offsets::EntityTeamId },
+    { "EntityStateId",           offsets::EntityStateId },
 };
-constexpr int kCriticalCount = static_cast<int>(
-    sizeof(kCritical) / sizeof(kCritical[0]));
+constexpr int kCriticalCount =
+    static_cast<int>(sizeof(kCritical) / sizeof(kCritical[0]));
 
-Verification VerifyBestEntityClass() {
+std::string HexOf(std::uintptr_t v) {
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "0x%llX",
+                  static_cast<unsigned long long>(v));
+    return buf;
+}
+
+// ============================================================================
+//  Verification: qué clase contiene más firmas críticas = "Entity"
+// ============================================================================
+Verification VerifyAgainstSchema(const ScanState& state) {
     Verification best;
     best.totalCritical = kCriticalCount;
 
-    // El cache todavía tiene todos los qnames reales. Buscamos por cada uno
-    // cuántas firmas aparecen en sus campos.
-    // NOTA: Cache::Snapshot solo expone agregados; iteramos vía Find por
-    // nombre — pero como los nombres son ofuscados, no podemos. En su lugar,
-    // el resolver recorre el cache por dentro durante RefreshNow.
+    int bestMatch = 0;
+    std::string bestQname;
+    const ClassOffsetData* bestClass = nullptr;
+
+    for (const auto& cls : state.classOffsets) {
+        int match = 0;
+        for (const auto& sig : kCritical) {
+            for (const auto off : cls.offsets) {
+                if (off == sig.value) { ++match; break; }
+            }
+        }
+        if (match > bestMatch) {
+            bestMatch = match;
+            bestQname = cls.qname;
+            bestClass = &cls;
+        }
+    }
+
+    best.matchedCritical = bestMatch;
+    best.entityClassQname = bestQname;
+
+    for (const auto& sig : kCritical) {
+        bool found = false;
+        if (bestClass) {
+            for (const auto off : bestClass->offsets) {
+                if (off == sig.value) { found = true; break; }
+            }
+        }
+        if (!found) {
+            best.missingSignatures.push_back(
+                std::string(sig.name) + " (" + HexOf(sig.value) + ")");
+        }
+    }
     return best;
 }
 
-}  // namespace
-
+// ============================================================================
+//  Resolver public methods
+// ============================================================================
 Resolver& Resolver::Instance() {
     static Resolver r;
     return r;
@@ -411,7 +499,7 @@ void Resolver::RefreshNow() {
     std::uintptr_t heap = 0;
     if (!safe::Read(heapSlot, heap) || !heap) {
         Cache::Instance().EndScan(Status::Failed,
-            "GCHeap slot unreadable (GCHeapSlotRva stale?)",
+            "GCHeap slot unreadable (RVA 0x1218E08 stale?)",
             GetTickCount64() - t0);
         busy_.store(false);
         return;
@@ -420,28 +508,38 @@ void Resolver::RefreshNow() {
     ScanState state;
     DumpAllCores(heap, state);
 
+    // Verify against kCritical
+    Verification v = VerifyAgainstSchema(state);
+    Cache::Instance().SetVerification(v);
+
     const auto snap = Cache::Instance().Snapshot();
+    const std::uint64_t dur = GetTickCount64() - t0;
+
     if (snap.fieldsResolved == 0) {
         Cache::Instance().EndScan(Status::Failed,
-            "no fields resolved: TraitsBindings empty or Entity class not active",
-            GetTickCount64() - t0);
-        busy_.store(false);
-        return;
+            "no fields resolved: TraitsBindings empty or classes not active",
+            dur);
+    } else if (v.matchedCritical == 0) {
+        Cache::Instance().EndScan(Status::Stale,
+            "no critical offsets matched (offsets likely moved)",
+            dur);
+    } else if (v.matchedCritical * 100 < v.totalCritical * 80) {
+        char buf[192];
+        std::snprintf(buf, sizeof(buf),
+            "partial match: %d/%d critical (offsets may have moved)",
+            v.matchedCritical, v.totalCritical);
+        Cache::Instance().EndScan(Status::Stale, buf, dur);
+    } else if (v.matchedCritical == v.totalCritical) {
+        Cache::Instance().EndScan(Status::Ready,
+            "schema verified: all critical offsets present", dur);
+    } else {
+        char buf[192];
+        std::snprintf(buf, sizeof(buf),
+            "schema verified: %d/%d critical (minors may be stale)",
+            v.matchedCritical, v.totalCritical);
+        Cache::Instance().EndScan(Status::Ready, buf, dur);
     }
 
-    // Verificación por firma: no podemos iterar el cache desde fuera
-    // (nombres ofuscados). Usamos un contador que el propio AddField puede
-    // exponer — o hacemos la verificación durante CollectLiveMembers.
-    // Por simplicidad, la verificación se hace dentro de AddField vía
-    // un hook. Aquí solo cerramos el scan con Ready si hay fields.
-    Status finalStatus = Status::Ready;
-    std::string finalMsg = "schema resolved";
-    if (snap.fieldsResolved < 100) {
-        finalStatus = Status::Partial;
-        finalMsg = "few fields resolved: TraitsBindings may be incomplete";
-    }
-
-    Cache::Instance().EndScan(finalStatus, finalMsg, GetTickCount64() - t0);
     busy_.store(false, std::memory_order_release);
 }
 
@@ -460,4 +558,5 @@ bool Resolver::Busy() const noexcept {
     return busy_.load(std::memory_order_acquire);
 }
 
+}  // namespace
 }  // namespace xpe::internal::schema
