@@ -131,12 +131,7 @@ bool EntityReader::ReadWorldPosition(std::uintptr_t entity, Vec2& position) cons
     std::uintptr_t backing = 0;
     if (!safe::ReadPointer(numberVec + offsets::NumberVectorBacking, backing)) return false;
 
-    // Los valores double comienzan en backing + 0x08
-    double values[64]{};
-    if (!safe::Read(backing + offsets::NumberVectorValuesOffset, values)) return false;
-
-    // En el layout 8771a971, x_register e y_register apuntan a los índices.
-    // Usamos los registros para leer los índices correctos.
+    // Indices guardados en Entity
     std::uint32_t xReg = 0, yReg = 0;
     if (!safe::Read(entity + offsets::EntityPositionXRegister, xReg) ||
         !safe::Read(entity + offsets::EntityPositionYRegister, yReg)) {
@@ -144,8 +139,19 @@ bool EntityReader::ReadWorldPosition(std::uintptr_t entity, Vec2& position) cons
     }
     if (xReg >= length || yReg >= length || xReg == yReg) return false;
 
-    position.x = values[xReg];
-    position.y = values[yReg];
+    // Lecturas individuales (safe::Read no acepta arrays)
+    double x = 0.0, y = 0.0;
+    if (!safe::Read(backing + offsets::NumberVectorValuesOffset +
+                    static_cast<std::uintptr_t>(xReg) * 8, x)) {
+        return false;
+    }
+    if (!safe::Read(backing + offsets::NumberVectorValuesOffset +
+                    static_cast<std::uintptr_t>(yReg) * 8, y)) {
+        return false;
+    }
+
+    position.x = x;
+    position.y = y;
     return IsWorldPosition(position);
 }
 
@@ -154,35 +160,29 @@ bool EntityReader::ReadActor(std::uintptr_t entity, Actor& actor) const {
     if (!safe::IsLikelyPointer(entity)) return false;
     if (!ReadWorldPosition(entity, actor.position)) return false;
 
-    // Facing: facing_left_encoded en 0x234 -> 1 = izquierda, 0 = derecha
+    // Facing: facing_left_encoded (0x234). 1 = izquierda, 0 = derecha
     std::uint32_t facingLeft = 0;
     if (!safe::Read(entity + offsets::EntityFacingLeftEncoded, facingLeft)) return false;
     if (facingLeft > 1) return false;
 
-    // Damage
     if (!safe::Read(entity + offsets::EntityDamage, actor.damage)) return false;
     if (!std::isfinite(actor.damage) || actor.damage < 0.0 || actor.damage > 1000.0)
         return false;
 
     actor.entity = entity;
-    actor.facing = facingLeft ? 0 : 1;  // facing != 0 = derecha
+    actor.facing = facingLeft ? 0 : 1;
     actor.facingKnown = true;
     actor.damageKnown = true;
 
-    // Airborne
     int val = 0;
     if (ReadBoundedInt(entity + offsets::EntityAirborneEncoded, 0, 1, val)) {
         actor.airborne = val;
         actor.airborneKnown = true;
     }
-
-    // Dashing
     if (ReadBoundedInt(entity + offsets::EntityDashing, 0, 100000, val)) {
         actor.dashing = val;
         actor.dashingKnown = true;
     }
-
-    // Hitstun (stunned_encoded)
     if (ReadBoundedInt(entity + offsets::EntityStunnedEncoded, 0, 100000, val)) {
         actor.stun = val;
         actor.stunKnown = true;
@@ -190,7 +190,7 @@ bool EntityReader::ReadActor(std::uintptr_t entity, Actor& actor) const {
         actor.hitstunKnown = true;
     }
 
-    // Air jumps (encoded con XOR key)
+    // Air jumps: encoded ^ xor_key
     std::uint32_t jumpsEncoded = 0, jumpXor = 0;
     if (safe::Read(entity + offsets::EntityAirJumpsEncoded, jumpsEncoded) &&
         safe::Read(entity + offsets::EntityAirJumpXorKey, jumpXor)) {
@@ -223,19 +223,16 @@ bool EntityReader::ReadActor(std::uintptr_t entity, Actor& actor) const {
     // PowerHandler -> ActivePower -> PowerType -> PowerId
     std::uintptr_t powerHandler = 0;
     if (safe::ReadPointer(entity + offsets::EntityPowerHandler, powerHandler)) {
-        // Held item (weapon)
         std::uintptr_t heldItem = 0;
         if (safe::ReadPointer(powerHandler + offsets::PowerHandlerHeldItem, heldItem) &&
             heldItem != 0) {
             actor.weaponKnown = true;
-            actor.weaponTypeId = 1; // Base, suficiente para identificación
+            actor.weaponTypeId = 1;
         }
 
-        // ActivePower
         std::uintptr_t activePower = 0;
         if (safe::ReadPointer(powerHandler + offsets::PowerHandlerActivePower, activePower) &&
             activePower != 0) {
-            // Frame de inicio
             int startFrame = 0;
             if (ReadBoundedInt(activePower + offsets::ActivePowerStartFrame,
                                0, 100, startFrame)) {
@@ -243,7 +240,6 @@ bool EntityReader::ReadActor(std::uintptr_t entity, Actor& actor) const {
                 actor.attackFrameKnown = true;
             }
 
-            // PowerType
             std::uintptr_t powerType = 0;
             if (safe::ReadPointer(activePower + offsets::ActivePowerType, powerType) &&
                 powerType != 0) {
@@ -259,7 +255,6 @@ bool EntityReader::ReadActor(std::uintptr_t entity, Actor& actor) const {
         }
     }
 
-    // Estado de ataque: si no lo hemos marcado arriba, attacking = 0
     if (!actor.attackingKnown) {
         actor.attacking = 0;
         actor.attackingKnown = true;
