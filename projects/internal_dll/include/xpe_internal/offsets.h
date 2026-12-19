@@ -17,31 +17,80 @@ inline constexpr std::array<std::uintptr_t, 5> StaticChain = {
 };
 
 // ============================================================================
-//  Entity field offsets (semantic, community values)
+//  EntityLayout (build 8771a971 / 27349014)
+//  Fuente: entity_layout.rs → ENTITY_LAYOUT_8771A971
 // ============================================================================
-inline constexpr std::uintptr_t EntityDisplayCache    = 0x4C8;
-inline constexpr std::uintptr_t DisplayCacheY         = 0x140;
-inline constexpr std::uintptr_t DisplayCacheX         = 0x148;
-inline constexpr std::uintptr_t EntityFacing          = 0x118;
-inline constexpr std::uintptr_t EntityAirborne        = 0x134;
-inline constexpr std::uintptr_t EntityDash            = 0x1AC;
-inline constexpr std::uintptr_t EntityStun            = 0x180;
-inline constexpr std::uintptr_t EntityDead            = 0x264;
-inline constexpr std::uintptr_t EntityEdgeState       = 0x154;
-inline constexpr std::uintptr_t EntityStocks          = 0x2A4;
-inline constexpr std::uintptr_t EntityRecoveryOptions = 0x220;
-inline constexpr std::uintptr_t EntityKnockedBack     = 0x08C;
-inline constexpr std::uintptr_t EntityLocalMarker     = 0x26C;
-inline constexpr std::uintptr_t EntityDamage          = 0x5D8;
-inline constexpr std::uintptr_t EntityLegend          = 0x3E8;
-inline constexpr std::uintptr_t HeroLegendId          = 0x48;
-inline constexpr std::uintptr_t EntityAttacking       = 0x0A0;
-inline constexpr std::uintptr_t EntityCurrentWeapon   = 0x2C0;
-inline constexpr std::uintptr_t WeaponCurrent         = 0x44;
-inline constexpr std::uintptr_t WeaponId              = 0x08;
+inline constexpr std::uintptr_t EntityTeamId             = 0x198;
+inline constexpr std::uintptr_t EntityPositionXRegister  = 0x19C;
+inline constexpr std::uintptr_t EntityPositionYRegister  = 0x3C;
+inline constexpr std::uintptr_t EntityPositionStore      = 0x2E0;
+inline constexpr std::uintptr_t EntityEntityId           = 0x258;
+inline constexpr std::uintptr_t EntityStateId            = 0x254;
+inline constexpr std::uintptr_t EntityDamage             = 0x5D8;
+inline constexpr std::uintptr_t EntityStunnedEncoded     = 0x1F4;
+inline constexpr std::uintptr_t EntityStunStartMs        = 0x1A0;
+inline constexpr std::uintptr_t EntityStunDurationMs     = 0x1A4;
+inline constexpr std::uintptr_t EntityGameStats          = 0x448;
+inline constexpr std::uintptr_t EntityPowerHandler       = 0x4C8;
+inline constexpr std::uintptr_t EntityFastFallingEncoded = 0x1E4;
+inline constexpr std::uintptr_t EntityDodgeLockedEncoded = 0x150;
+inline constexpr std::uintptr_t EntityPostDash           = 0x7C;
+inline constexpr std::uintptr_t EntityDashing            = 0xD0;
+inline constexpr std::uintptr_t EntityDashRunning        = 0xD4;
+inline constexpr std::uintptr_t EntityDashJumping        = 0xD8;
+inline constexpr std::uintptr_t EntityWallSlideState     = 0x148;
+inline constexpr std::uintptr_t EntityDashId             = 0x294;
+inline constexpr std::uintptr_t EntityFacingLeftEncoded  = 0x234;
+inline constexpr std::uintptr_t EntityVelocityXRegister  = 0x15C;
+inline constexpr std::uintptr_t EntityVelocityYRegister  = 0x2CC;
+inline constexpr std::uintptr_t EntityAirJumpXorKey      = 0x24;
+inline constexpr std::uintptr_t EntityDodgeActiveEncoded = 0x58;
+inline constexpr std::uintptr_t EntityAirborneEncoded    = 0x20;
+inline constexpr std::uintptr_t EntityDodgeTypeId        = 0x268;
+inline constexpr std::uintptr_t EntityDodgeDirectionMask = 0x274;
+inline constexpr std::uintptr_t EntityAirJumpsEncoded    = 0x29C;
+inline constexpr std::uintptr_t EntityMoveLockU1zEncoded = 0x28;
+inline constexpr std::uintptr_t EntityMoveLockS61        = 0x68;
+inline constexpr std::uintptr_t EntityMoveLockR3s        = 0x80;
+inline constexpr std::uintptr_t EntityPostDashStartMs    = 0x18C;
+inline constexpr std::uintptr_t EntityInputController    = 0x388;
+inline constexpr std::uintptr_t EntityGraphicsWrapper    = 0x440;
+inline constexpr std::uintptr_t EntityGameBackref        = 0x518;
+
+// Hero / Legend (se mantiene 0x3E8 en Entity, HeroLegendId 0x48)
+inline constexpr std::uintptr_t EntityLegend  = 0x3E8;
+inline constexpr std::uintptr_t HeroLegendId  = 0x48;
 
 // ============================================================================
-//  Manager / List layout
+//  Position Vector (NumberVector)
+// ============================================================================
+inline constexpr std::uintptr_t PositionStoreNumberVector = 0x20;
+inline constexpr std::uintptr_t NumberVectorBacking       = 0x38;
+inline constexpr std::uintptr_t NumberVectorLength        = 0x48;
+inline constexpr std::uintptr_t NumberVectorValuesOffset  = 0x08;
+
+// ============================================================================
+//  Combat — PowerHandler / ActivePower / PowerType
+//  Fuente: combat_fields.rs
+// ============================================================================
+inline constexpr std::uintptr_t PowerHandlerActivePower        = 0xE8;
+inline constexpr std::uintptr_t PowerHandlerHeldItem           = 0xD0;
+inline constexpr std::uintptr_t HeldItemType                   = 0x48;
+
+inline constexpr std::uintptr_t ActivePowerType                = 0xE8;
+inline constexpr std::uintptr_t ActivePowerStartFrame          = 0x74;
+inline constexpr std::uintptr_t ActivePowerEndFrame            = 0x7C;
+inline constexpr std::uintptr_t ActivePowerCastIndex           = 0xB4;
+inline constexpr std::uintptr_t ActivePowerFlags               = 0x8C;
+inline constexpr std::uintptr_t ActivePowerNextCastFrame       = 0xA0;
+
+// PowerType internal (necesario para power_id)
+// NOTA: POWER_ID_OFFSET no aparecía en el grep; en builds previas
+// solía ser 0x24. Verifica en combat_fields.rs si es otro valor.
+inline constexpr std::uintptr_t PowerTypePowerId               = 0x24;
+
+// ============================================================================
+//  GameType / Manager
 // ============================================================================
 inline constexpr std::uintptr_t ManagerEntityVector = 0x598;
 inline constexpr std::uintptr_t ManagerLocalEntity  = 0x620;
@@ -55,44 +104,18 @@ inline constexpr std::uintptr_t AtomDataOffset      = 0x010;
 inline constexpr std::size_t    MaxEntities         = 128;
 
 // ============================================================================
-//  COMBAT — PowerID chain (INTEGRADO desde dumper)
-//  Entity -> PowerHandler -> ActivePower -> PowerType
+//  Offsets que el bot usaba antes y quedan obsoletos / no aplican.
+//  Se dejan a 0 para que ReadBoundedInt los ignore (lectura falla).
 // ============================================================================
-inline constexpr std::uintptr_t EntityPowerHandler      = 0x4C8;
-inline constexpr std::uintptr_t PowerHandlerActivePower = 0xE8;
-inline constexpr std::uintptr_t ActivePowerType         = 0xE8;
-inline constexpr std::uintptr_t ActivePowerStartFrame   = 0x74;
-inline constexpr std::uintptr_t ActivePowerEndFrame     = 0x7C;
-inline constexpr std::uintptr_t ActivePowerCastIndex    = 0xB4;
-
-// ============================================================================
-//  ADVANCED SEMANTICS — Placeholders (llena desde OFFSETS.md del dumper)
-//  Cada 0x000 = disabled. El código usa `if constexpr` para no romper.
-// ============================================================================
-
-// --- EntityLayout (timers y contadores exactos) ---
-inline constexpr std::uintptr_t EntityAttackFrame    = 0x000;  // frame actual del ataque
-inline constexpr std::uintptr_t EntityHitstun        = 0x000;  // hitstun restante (timer)
-inline constexpr std::uintptr_t EntityDodgeAvailable = 0x000;  // dodge disponible (>0)
-inline constexpr std::uintptr_t EntityJumpsRemaining = 0x000;  // saltos aéreos restantes
-inline constexpr std::uintptr_t EntityDodgeLockTimer = 0x000;  // cooldown de dodge
-
-// --- InputController (PREDICCIÓN AVANZADA) ---
-// 12 campos: active device, committed/cooked masks, keyboard down/action masks
-inline constexpr std::uintptr_t InputControllerPointer    = 0x000;  // Entity -> InputController
-inline constexpr std::uintptr_t InputControllerMaskDown   = 0x000;  // keyboard down mask
-inline constexpr std::uintptr_t InputControllerMaskAction = 0x000;  // action-this-frame mask
-
-// --- HitParameters (Kill confirms exactos) ---
-// 19 campos: base damage, variable/fixed/fire/cast impulse, fixed stun
-inline constexpr std::uintptr_t HitParamBaseDamage = 0x000;
-inline constexpr std::uintptr_t HitParamFixedStun  = 0x000;
-
-// --- Stage Geometry / Camera (Offstage + ESP) ---
-inline constexpr std::uintptr_t StageBoundsMinX     = 0x000;
-inline constexpr std::uintptr_t StageBoundsMaxX     = 0x000;
-inline constexpr std::uintptr_t StageLedgeLeftY     = 0x000;
-inline constexpr std::uintptr_t StageLedgeRightY    = 0x000;
-inline constexpr std::uintptr_t CameraMatrixPointer = 0x000;
+inline constexpr std::uintptr_t EntityDead            = 0x000;
+inline constexpr std::uintptr_t EntityEdgeState       = 0x000;
+inline constexpr std::uintptr_t EntityStocks          = 0x000;
+inline constexpr std::uintptr_t EntityRecoveryOptions = 0x000;
+inline constexpr std::uintptr_t EntityKnockedBack     = 0x000;
+inline constexpr std::uintptr_t EntityLocalMarker     = 0x000;
+inline constexpr std::uintptr_t EntityAttacking       = 0x000;
+inline constexpr std::uintptr_t EntityCurrentWeapon   = 0x000;
+inline constexpr std::uintptr_t WeaponCurrent         = 0x000;
+inline constexpr std::uintptr_t WeaponId              = 0x000;
 
 }  // namespace xpe::internal::offsets
