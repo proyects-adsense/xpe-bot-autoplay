@@ -383,7 +383,6 @@ void DumpAllCores(std::uintptr_t heap, ScanState& state) {
 
 // ============================================================================
 //  kCritical — offsets que el bot espera encontrar
-//  Actualizado a los offsets de build 8771a971 / 27349014 (offsets.h)
 // ============================================================================
 struct CriticalSig {
     const char* name;
@@ -412,7 +411,7 @@ std::string HexOf(std::uintptr_t v) {
 }
 
 // ============================================================================
-//  Verification: qué clase contiene más firmas críticas = "Entity"
+//  Verification
 // ============================================================================
 Verification VerifyAgainstSchema(const ScanState& state) {
     Verification best;
@@ -453,6 +452,8 @@ Verification VerifyAgainstSchema(const ScanState& state) {
     }
     return best;
 }
+
+}  // namespace   <-- CERRADO ANTES de los métodos de Resolver
 
 // ============================================================================
 //  Resolver public methods
@@ -508,7 +509,6 @@ void Resolver::RefreshNow() {
     ScanState state;
     DumpAllCores(heap, state);
 
-    // Verify against kCritical
     Verification v = VerifyAgainstSchema(state);
     Cache::Instance().SetVerification(v);
 
@@ -558,5 +558,4 @@ bool Resolver::Busy() const noexcept {
     return busy_.load(std::memory_order_acquire);
 }
 
-}  // namespace
 }  // namespace xpe::internal::schema
